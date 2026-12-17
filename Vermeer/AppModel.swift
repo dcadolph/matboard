@@ -155,7 +155,8 @@ final class AppModel: ObservableObject {
                 specs[spec.key] = spec
                 rows.append(WidgetRow(
                     id: "\(rows.count)-\(spec.key)", family: family, title: title(for: intent),
-                    detail: detail(for: spec), status: status(for: spec.key), warning: warning(for: spec)
+                    detail: detail(for: spec), status: roundStatus(for: spec) ?? status(for: spec.key),
+                    warning: warning(for: spec)
                 ))
             }
         }
@@ -265,6 +266,17 @@ final class AppModel: ObservableObject {
     private func status(for key: String) -> String {
         guard let manifest = try? store.manifest(key) else { return "Not ready yet" }
         return manifest.items.count == 1 ? "1 photo ready" : "\(manifest.items.count) photos ready"
+    }
+
+    /// RoundStatus asks the owner to open Vermeer once a pool has shown every photo. The widget
+    /// itself keeps reshuffling the same photos and never shows this.
+    private func roundStatus(for spec: PoolSpec) -> String? {
+        guard let manifest = try? store.manifest(spec.key), !manifest.items.isEmpty else { return nil }
+        let offset = (try? store.state(spec.key))?.offset ?? 0
+        let used = Schedule.progress(
+            now: Date(), rotation: spec.rotation, offset: offset, startSlot: manifest.startSlot, calendar: .current
+        )
+        return used >= manifest.items.count ? "Open Vermeer to bring in new photos" : nil
     }
 
     /// Warning explains when limited access shrinks a source.

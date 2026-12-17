@@ -52,11 +52,31 @@ enum Schedule {
         }
     }
 
-    /// Index returns the pool position shown in slot, wrapping around a pool of count photos.
-    static func index(slot: Int, offset: Int, startSlot: Int, count: Int) -> Int {
+    /// Index returns the pool position shown in slot. The first pass shows the pool in its
+    /// prepared order. When reshuffle is set, each later pass shows it in a new order, so a pool
+    /// the app has not refilled keeps changing instead of repeating the same sequence.
+    static func index(slot: Int, offset: Int, startSlot: Int, count: Int, reshuffle: Bool = false) -> Int {
         guard count > 0 else { return 0 }
-        let position = (slot + offset - startSlot) % count
-        return position < 0 ? position + count : position
+        let step = slot + offset - startSlot
+        let position = ((step % count) + count) % count
+        let cycle = step >= 0 ? step / count : (step + 1) / count - 1
+        guard reshuffle, cycle > 0, count > 2 else { return position }
+        return passOrder(cycle: cycle, count: count)[position]
+    }
+
+    /// PassOrder returns the order of a later pass. The same cycle always yields the same order,
+    /// and a pass never starts with the photo the pass before it ended on.
+    static func passOrder(cycle: Int, count: Int) -> [Int] {
+        func shuffled(_ number: Int) -> [Int] {
+            guard number > 0 else { return Array(0..<count) }
+            var rng = SplitMix64(state: UInt64(number) &* 0x9E37_79B9_7F4A_7C15)
+            return Array(0..<count).shuffled(using: &rng)
+        }
+        var order = shuffled(cycle)
+        if order.first == shuffled(cycle - 1).last {
+            order.swapAt(0, 1)
+        }
+        return order
     }
 
     /// Progress returns how many photos of the pool have come up since it was prepared.
@@ -71,11 +91,14 @@ enum Schedule {
         count: (Date) -> Int,
         offset: Int,
         startSlot: Int,
+        reshuffle: Bool = false,
         calendar: Calendar
     ) -> [ScheduledPhoto] {
         func entry(at date: Date) -> ScheduledPhoto {
             let current = slot(at: date, rotation: rotation, calendar: calendar)
-            let position = index(slot: current, offset: offset, startSlot: startSlot, count: count(date))
+            let position = index(
+                slot: current, offset: offset, startSlot: startSlot, count: count(date), reshuffle: reshuffle
+            )
             return ScheduledPhoto(date: date, index: position)
         }
         var entries = [entry(at: now)]
@@ -86,5 +109,20 @@ enum Schedule {
             cursor = next
         }
         return entries
+    }
+}
+
+/// SplitMix64 is a small seeded generator, so a pass order is the same every time it is built.
+struct SplitMix64: RandomNumberGenerator {
+    /// State is the generator's running state.
+    var state: UInt64
+
+    /// Next returns the next pseudo-random value.
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var mixed = state
+        mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
+        return mixed ^ (mixed >> 31)
     }
 }

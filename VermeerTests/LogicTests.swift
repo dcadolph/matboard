@@ -3,21 +3,6 @@ import XCTest
 
 @testable import Vermeer
 
-/// SeededGenerator is a SplitMix64 generator so shuffle tests repeat exactly.
-struct SeededGenerator: RandomNumberGenerator {
-    /// State is the generator's running state.
-    var state: UInt64
-
-    /// Next returns the next pseudo-random value.
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var mixed = state
-        mixed = (mixed ^ (mixed >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        mixed = (mixed ^ (mixed >> 27)) &* 0x94D0_49BB_1331_11EB
-        return mixed ^ (mixed >> 31)
-    }
-}
-
 /// Chicago is a fixed calendar so daily tests do not depend on the machine's zone.
 private func chicago() -> Calendar {
     var calendar = Calendar(identifier: .gregorian)
@@ -74,6 +59,26 @@ final class ScheduleTests: XCTestCase {
         }
     }
 
+    /// TestReshuffle checks later passes show every photo once in a new order, with no photo
+    /// shown twice in a row across a pass boundary.
+    func testReshuffle() {
+        let count = 7
+        let passes = (0..<5).map { cycle in
+            (0..<count).map { Schedule.index(slot: cycle * count + $0, offset: 0, startSlot: 0, count: count, reshuffle: true) }
+        }
+        XCTAssertEqual(passes[0], Array(0..<count))
+        for (cycle, pass) in passes.enumerated() {
+            XCTAssertEqual(Set(pass), Set(0..<count), "pass \(cycle)")
+            if cycle > 0 {
+                XCTAssertNotEqual(pass.first, passes[cycle - 1].last, "pass \(cycle)")
+            }
+        }
+        XCTAssertNotEqual(passes[1], passes[0])
+        XCTAssertEqual(Schedule.passOrder(cycle: 3, count: count), Schedule.passOrder(cycle: 3, count: count))
+        XCTAssertEqual(Schedule.index(slot: 9, offset: 0, startSlot: 0, count: count), 2)
+        XCTAssertEqual(Schedule.index(slot: 0, offset: 0, startSlot: 0, count: 1, reshuffle: true), 0)
+    }
+
     /// TestTimelineQuarterHour checks a day of 15-minute entries shows each photo once in turn.
     func testTimelineQuarterHour() {
         let calendar = chicago()
@@ -117,7 +122,7 @@ final class ScheduleTests: XCTestCase {
 final class SelectionTests: XCTestCase {
     /// TestShuffleSkipsShown checks shuffle never repeats shown photos while unseen ones remain.
     func testShuffleSkipsShown() {
-        var rng = SeededGenerator(state: 7)
+        var rng = SplitMix64(state: 7)
         let history = History(shown: Set((0..<5).map { "p\($0)" }), cursor: 0)
         let result = Selection.pick(
             count: 10, limit: 5, order: .shuffle, history: history, id: { "p\($0)" }, eligible: { _ in true },
@@ -129,7 +134,7 @@ final class SelectionTests: XCTestCase {
 
     /// TestShuffleStartsNewPass checks a used-up source starts over without duplicates in a pool.
     func testShuffleStartsNewPass() {
-        var rng = SeededGenerator(state: 11)
+        var rng = SplitMix64(state: 11)
         let history = History(shown: Set((0..<8).map { "p\($0)" }), cursor: 0)
         let result = Selection.pick(
             count: 10, limit: 6, order: .shuffle, history: history, id: { "p\($0)" }, eligible: { _ in true },
@@ -145,7 +150,7 @@ final class SelectionTests: XCTestCase {
     /// TestEligibleFilter checks ineligible photos are never picked in any order.
     func testEligibleFilter() {
         for order in PhotoOrder.allCases {
-            var rng = SeededGenerator(state: 3)
+            var rng = SplitMix64(state: 3)
             let result = Selection.pick(
                 count: 20, limit: 20, order: order, history: .empty, id: { "p\($0)" }, eligible: { $0 % 2 == 0 },
                 rng: &rng
@@ -156,7 +161,7 @@ final class SelectionTests: XCTestCase {
 
     /// TestWalkOrders checks newest and oldest first walk from the cursor and wrap.
     func testWalkOrders() {
-        var rng = SeededGenerator(state: 1)
+        var rng = SplitMix64(state: 1)
         let tests: [(order: PhotoOrder, cursor: Int, want: [Int], wantCursor: Int)] = [
             (.newestFirst, 0, [0, 1, 2], 3), // Test 0: Newest first from the start.
             (.newestFirst, 4, [4, 0, 1], 2), // Test 1: Wraps past the oldest photo.
@@ -175,7 +180,7 @@ final class SelectionTests: XCTestCase {
 
     /// TestEmpty checks an empty source picks nothing.
     func testEmpty() {
-        var rng = SeededGenerator(state: 1)
+        var rng = SplitMix64(state: 1)
         let result = Selection.pick(
             count: 0, limit: 96, order: .shuffle, history: .empty, id: { "p\($0)" }, eligible: { _ in true },
             rng: &rng

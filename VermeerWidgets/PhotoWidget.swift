@@ -86,6 +86,7 @@ struct PhotoProvider: AppIntentTimelineProvider {
             count: { items(on: $0).count },
             offset: offset,
             startSlot: manifest.startSlot,
+            reshuffle: spec.order == .shuffle,
             calendar: calendar
         )
         let entries = scheduled.map { slot -> PhotoEntry in
