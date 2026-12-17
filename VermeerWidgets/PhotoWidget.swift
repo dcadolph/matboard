@@ -72,7 +72,7 @@ struct PhotoProvider: AppIntentTimelineProvider {
         guard let manifest = try? store.manifest(key), !manifest.items.isEmpty else {
             return message(Self.needsPrepare)
         }
-        let offset = (try? store.state(key))?.offset ?? 0
+        let offset = ((try? store.state(key))?.offset ?? 0) + (configuration.start ?? 0)
         let directory = store.poolDirectory(key)
         func items(on date: Date) -> [PoolItem] {
             guard spec.source.kind == .onThisDay else { return manifest.items }

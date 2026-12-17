@@ -188,6 +188,18 @@ struct PresetQuery: EntityQuery {
     }
 }
 
+/// StartOptions fills a new widget's hidden start value with a random number.
+struct StartOptions: DynamicOptionsProvider {
+    /// Range bounds the random start.
+    static let range = 0..<10_000
+
+    /// Results returns a single option, since the value is never picked by hand.
+    func results() async throws -> [Int] { [0] }
+
+    /// DefaultResult returns the random start a new widget gets.
+    func defaultResult() async -> Int? { Int.random(in: Self.range) }
+}
+
 /// Resolution is what a widget's configuration amounts to.
 enum Resolution: Equatable {
     /// Ready carries a complete spec.
@@ -245,6 +257,11 @@ struct PhotoWidgetIntent: WidgetConfigurationIntent {
 
     @Parameter(title: "Next button", default: false)
     var showNext: Bool
+
+    /// Start is a random place in the pool, filled in when the widget is added and never shown,
+    /// so two widgets with the same settings show different photos.
+    @Parameter(title: "Start", optionsProvider: StartOptions())
+    var start: Int?
 
     static var parameterSummary: some ParameterSummary {
         When(\.$source, .equalTo, .album) {
