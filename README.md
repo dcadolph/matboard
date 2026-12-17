@@ -1,0 +1,28 @@
+# Vermeer
+
+A free photo widget for iPhone and iPad, with no ads and no tracking. Each widget picks its own photos and its own look, and your photos never leave your device.
+
+## What it does
+
+- Home Screen widgets in small, medium, and large sizes, plus extra large on iPad. The small widget also works in StandBy.
+- Each widget draws from one source: a hand-picked set, any album (Favorites and the other system albums included), the whole library, or On This Day.
+- Photos change every 15 or 30 minutes, every 1, 3, or 6 hours, daily at a time you choose, or only when you tap Next. They can be shuffled with no repeats until every photo has been shown, or shown newest or oldest first.
+- Fill crops follow faces and the most eye-catching part of the photo, or a focus point you set by hand. Fit shows the whole photo.
+- Mats in white, black, or a blur of the photo itself, filters (mono, warm, cool, fade), and an optional date and place caption.
+- Save a look as a named preset and use it on any widget.
+- Tap a widget to see the photo full screen, then move on, add it to Favorites, or share it.
+
+## How it works
+
+The app prepares each widget's photos while it is open: it picks them, crops and filters them at the widget's exact size, and saves them where the widget can read them. The widget only shows those prepared files, so it stays fast and light on memory and battery. Open Vermeer now and then to bring in fresh photos.
+
+## Building
+
+The Xcode project is generated from `project.yml` with [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+
+```sh
+VERMEER_DEV_TEAM=<team id> xcodegen generate
+xcodebuild -project Vermeer.xcodeproj -scheme Vermeer -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
+```
+
+Simulator builds need no team. The deployment target is iOS 17.
