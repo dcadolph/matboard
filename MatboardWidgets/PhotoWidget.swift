@@ -34,11 +34,11 @@ struct PhotoProvider: AppIntentTimelineProvider {
     /// NeedsAccess is the message shown before the app can read photos.
     static let needsAccess = "Tap to choose photos"
     /// NeedsPrepare is the message shown before the app has prepared this widget's photos.
-    static let needsPrepare = "Open Vermeer to get these photos ready"
+    static let needsPrepare = "Open Matboard to get these photos ready"
 
     /// Placeholder returns the entry shown while the widget loads.
     func placeholder(in context: Context) -> PhotoEntry {
-        PhotoEntry(date: Date(), photo: nil, message: "Vermeer")
+        PhotoEntry(date: Date(), photo: nil, message: "Matboard")
     }
 
     /// Snapshot returns the entry for the widget gallery and transitions.
@@ -203,7 +203,7 @@ extension Image {
     }
 }
 
-/// PhotoWidget is the Vermeer photo widget.
+/// PhotoWidget is the Matboard photo widget.
 struct PhotoWidget: Widget {
     /// Kind identifies the widget to WidgetKit and the app.
     static let kind = WidgetKinds.photo
@@ -220,9 +220,9 @@ struct PhotoWidget: Widget {
     }
 }
 
-/// VermeerWidgets bundles the extension's widgets.
+/// MatboardWidgets bundles the extension's widgets.
 @main
-struct VermeerWidgets: WidgetBundle {
+struct MatboardWidgets: WidgetBundle {
     var body: some Widget {
         PhotoWidget()
     }

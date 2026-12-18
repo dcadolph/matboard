@@ -19,7 +19,7 @@ struct HomeView: View {
                 setSection
                 presetSection
             }
-            .navigationTitle("Vermeer")
+            .navigationTitle("Matboard")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -53,7 +53,7 @@ struct HomeView: View {
             EmptyView()
         case .limited:
             Section {
-                Text("Vermeer sees only the photos you shared with it. Hand-picked sets work fully. Albums, On This Day, and the whole library need full access.")
+                Text("Matboard sees only the photos you shared with it. Hand-picked sets work fully. Albums, On This Day, and the whole library need full access.")
                 Button("Share more photos") { presentLimitedPicker() }
                 Button("Allow full access in Settings") { openSettings() }
             } header: {
@@ -61,14 +61,14 @@ struct HomeView: View {
             }
         case .notDetermined:
             Section {
-                Text("Vermeer needs your photos to fill your widgets. They stay on this device.")
+                Text("Matboard needs your photos to fill your widgets. They stay on this device.")
                 Button("Choose photos") { model.requestAccess() }
             } header: {
                 Text("Photo access")
             }
         default:
             Section {
-                Text("Vermeer cannot see your photos. Turn on access in Settings to fill your widgets.")
+                Text("Matboard cannot see your photos. Turn on access in Settings to fill your widgets.")
                 Button("Open Settings") { openSettings() }
             } header: {
                 Text("Photo access")
@@ -94,7 +94,7 @@ struct HomeView: View {
                 }
             }
             if model.widgets.isEmpty {
-                Text("Add a Vermeer widget: touch and hold the Home Screen, tap Edit, then Add Widget, and choose Vermeer. Touch and hold the widget and tap Edit Widget to pick its photos and look.")
+                Text("Add a Matboard widget: touch and hold the Home Screen, tap Edit, then Add Widget, and choose Matboard. Touch and hold the widget and tap Edit Widget to pick its photos and look.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -124,7 +124,7 @@ struct HomeView: View {
         } header: {
             Text("Your widgets")
         } footer: {
-            Text("Photos are prepared while Vermeer is open, so open it now and then to bring in new ones.")
+            Text("Photos are prepared while Matboard is open, so open it now and then to bring in new ones.")
         }
     }
 
@@ -190,13 +190,13 @@ struct HomeView: View {
         }
     }
 
-    /// OpenSettings opens Vermeer's page in Settings.
+    /// OpenSettings opens Matboard's page in Settings.
     private func openSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(url)
     }
 
-    /// PresentLimitedPicker lets the owner share more photos with Vermeer.
+    /// PresentLimitedPicker lets the owner share more photos with Matboard.
     private func presentLimitedPicker() {
         guard let root = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })

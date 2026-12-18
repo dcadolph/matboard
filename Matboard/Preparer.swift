@@ -26,7 +26,7 @@ final class Preparer {
     let isPad: Bool
 
     /// Log records preparation failures without photo contents.
-    private static let log = Logger(subsystem: "com.dcadolph.vermeer", category: "prepare")
+    private static let log = Logger(subsystem: "com.dcadolph.matboard", category: "prepare")
     /// Geocoder turns photo locations into place names on the device.
     private let geocoder = CLGeocoder()
     /// GeocodingStopped is set once the geocoder refuses, so one run stops asking.

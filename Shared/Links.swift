@@ -1,12 +1,12 @@
 import Foundation
 
-/// Links builds and reads the vermeer:// links the widget opens the app with.
+/// Links builds and reads the matboard:// links the widget opens the app with.
 enum Links {
     /// Scheme is the app's URL scheme.
-    static let scheme = "vermeer"
+    static let scheme = "matboard"
 
     /// Setup opens the app's main screen.
-    static let setup = URL(string: "vermeer://setup")!
+    static let setup = URL(string: "matboard://setup")!
 
     /// Target is where a link points.
     enum Target: Equatable {
@@ -25,7 +25,7 @@ enum Links {
         return parts.url ?? setup
     }
 
-    /// Parse reads a link, returning nil for links that are not Vermeer's.
+    /// Parse reads a link, returning nil for links that are not Matboard's.
     static func parse(_ url: URL) -> Target? {
         guard url.scheme == scheme, let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return nil
@@ -44,7 +44,7 @@ enum Links {
     }
 }
 
-/// WidgetKinds names the widgets WidgetKit knows Vermeer by.
+/// WidgetKinds names the widgets WidgetKit knows Matboard by.
 enum WidgetKinds {
     /// Photo is the photo widget's kind.
     static let photo = "PhotoWidget"

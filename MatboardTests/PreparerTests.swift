@@ -2,7 +2,7 @@ import Photos
 import UIKit
 import XCTest
 
-@testable import Vermeer
+@testable import Matboard
 
 /// PreparerTests run the real preparation path against the simulator's photo library. They
 /// skip when the library is empty or access was not granted.
@@ -47,7 +47,7 @@ final class PreparerTests: XCTestCase {
             XCTAssertEqual(reports.last, manifest.items.count, "test \(testNum)")
             XCTAssertFalse(preparer.needsRefill(spec, now: Date()), "test \(testNum)")
             let target = WidgetMetrics.pixelSize(for: .medium, screen: preparer.screen, scale: 3, isPad: false)
-            if let samples = ProcessInfo.processInfo.environment["VERMEER_SAMPLES"], let first = manifest.items.first {
+            if let samples = ProcessInfo.processInfo.environment["MATBOARD_SAMPLES"], let first = manifest.items.first {
                 let from = preparer.store.poolDirectory(spec.key).appendingPathComponent(first.file)
                 let to = URL(fileURLWithPath: samples).appendingPathComponent("look-\(testNum).jpg")
                 try? FileManager.default.removeItem(at: to)

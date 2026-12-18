@@ -1,5 +1,5 @@
 # XcodeGen manifest. Regenerate the project with: xcodegen generate
-name: Vermeer
+name: Matboard
 options:
   bundleIdPrefix: com.dcadolph
   deploymentTarget:
@@ -10,24 +10,24 @@ settings:
     MARKETING_VERSION: 0.1.0
     CURRENT_PROJECT_VERSION: 1
     CODE_SIGN_STYLE: Automatic
-    DEVELOPMENT_TEAM: ${VERMEER_DEV_TEAM}
+    DEVELOPMENT_TEAM: ${MATBOARD_DEV_TEAM}
     TARGETED_DEVICE_FAMILY: "1,2"
 targets:
-  Vermeer:
+  Matboard:
     type: application
     platform: iOS
     sources:
-      - Vermeer
+      - Matboard
       - Shared
     info:
-      path: Vermeer/Info.plist
+      path: Matboard/Info.plist
       properties:
-        CFBundleDisplayName: Vermeer
+        CFBundleDisplayName: Matboard
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         ITSAppUsesNonExemptEncryption: false
-        NSPhotoLibraryUsageDescription: Vermeer shows the photos you choose in your widgets. Your photos never leave your device.
+        NSPhotoLibraryUsageDescription: Matboard shows the photos you choose in your widgets. Your photos never leave your device.
         PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -37,57 +37,57 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         CFBundleURLTypes:
-          - CFBundleURLName: com.dcadolph.vermeer
-            CFBundleURLSchemes: [vermeer]
+          - CFBundleURLName: com.dcadolph.matboard
+            CFBundleURLSchemes: [matboard]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.dcadolph.vermeer
-        CODE_SIGN_ENTITLEMENTS: Vermeer/Vermeer.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: com.dcadolph.matboard
+        CODE_SIGN_ENTITLEMENTS: Matboard/Matboard.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     dependencies:
-      - target: VermeerWidgets
+      - target: MatboardWidgets
         embed: true
     scheme:
       testTargets:
-        - VermeerTests
-        - VermeerUITests
-  VermeerWidgets:
+        - MatboardTests
+        - MatboardUITests
+  MatboardWidgets:
     type: app-extension
     platform: iOS
     sources:
-      - VermeerWidgets
+      - MatboardWidgets
       - Shared
     info:
-      path: VermeerWidgets/Info.plist
+      path: MatboardWidgets/Info.plist
       properties:
-        CFBundleDisplayName: Vermeer
+        CFBundleDisplayName: Matboard
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.dcadolph.vermeer.widgets
-        CODE_SIGN_ENTITLEMENTS: VermeerWidgets/VermeerWidgets.entitlements
-  VermeerTests:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dcadolph.matboard.widgets
+        CODE_SIGN_ENTITLEMENTS: MatboardWidgets/MatboardWidgets.entitlements
+  MatboardTests:
     type: bundle.unit-test
     platform: iOS
     sources:
-      - VermeerTests
+      - MatboardTests
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_BUNDLE_IDENTIFIER: com.dcadolph.vermeer.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.dcadolph.matboard.tests
     dependencies:
-      - target: Vermeer
-  VermeerUITests:
+      - target: Matboard
+  MatboardUITests:
     type: bundle.ui-testing
     platform: iOS
     sources:
-      - VermeerUITests
+      - MatboardUITests
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
-        PRODUCT_BUNDLE_IDENTIFIER: com.dcadolph.vermeer.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: com.dcadolph.matboard.uitests
     dependencies:
-      - target: Vermeer
+      - target: Matboard

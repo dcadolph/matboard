@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// VermeerApp is the app's entry point.
+/// MatboardApp is the app's entry point.
 @main
-struct VermeerApp: App {
+struct MatboardApp: App {
     /// Model is the app's shared state.
     @StateObject private var model = AppModel()
     /// Phase tells the app when it comes to the front, the moment pools are refilled.

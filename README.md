@@ -1,4 +1,4 @@
-# Vermeer
+# Matboard
 
 A free photo widget for iPhone and iPad, with no ads and no tracking. Each widget picks its own photos and its own look, and your photos never leave your device.
 
@@ -14,15 +14,15 @@ A free photo widget for iPhone and iPad, with no ads and no tracking. Each widge
 
 ## How it works
 
-The app prepares each widget's photos while it is open: it picks them, crops and filters them at the widget's exact size, and saves them where the widget can read them. The widget only shows those prepared files, so it stays fast and light on memory and battery. Open Vermeer now and then to bring in fresh photos.
+The app prepares each widget's photos while it is open: it picks them, crops and filters them at the widget's exact size, and saves them where the widget can read them. The widget only shows those prepared files, so it stays fast and light on memory and battery. Open Matboard now and then to bring in fresh photos.
 
 ## Building
 
 The Xcode project is generated from `project.yml` with [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ```sh
-VERMEER_DEV_TEAM=<team id> xcodegen generate
-xcodebuild -project Vermeer.xcodeproj -scheme Vermeer -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
+MATBOARD_DEV_TEAM=<team id> xcodegen generate
+xcodebuild -project Matboard.xcodeproj -scheme Matboard -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 ```
 
 Simulator builds need no team. The deployment target is iOS 17.

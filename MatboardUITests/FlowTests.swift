@@ -43,7 +43,7 @@ final class FlowTests: XCTestCase {
     func testFirstRunAndSet() {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(app.navigationBars["Vermeer"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["Matboard"].waitForExistence(timeout: 10))
         snap(app, "1-first-run")
         let choose = app.buttons["Choose photos"]
         if choose.exists {

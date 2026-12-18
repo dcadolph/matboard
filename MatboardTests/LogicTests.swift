@@ -1,7 +1,7 @@
 import CoreGraphics
 import XCTest
 
-@testable import Vermeer
+@testable import Matboard
 
 /// Chicago is a fixed calendar so daily tests do not depend on the machine's zone.
 private func chicago() -> Calendar {

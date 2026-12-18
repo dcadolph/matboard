@@ -101,7 +101,7 @@ struct FocusTarget: Identifiable {
     var id: String { item.assetID }
 }
 
-/// LibraryPicker shows every photo Vermeer can see and lets the owner pick several.
+/// LibraryPicker shows every photo Matboard can see and lets the owner pick several.
 struct LibraryPicker: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss

@@ -2,7 +2,7 @@ import CoreGraphics
 import UIKit
 import XCTest
 
-@testable import Vermeer
+@testable import Matboard
 
 final class StoreTests: XCTestCase {
     /// Store returns a store in a fresh temporary directory.

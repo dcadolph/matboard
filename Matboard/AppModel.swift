@@ -62,7 +62,7 @@ final class AppModel: ObservableObject {
     /// Store is the shared store.
     let store = Store.shared
     /// Log records failures without photo contents.
-    private let log = Logger(subsystem: "com.dcadolph.vermeer", category: "app")
+    private let log = Logger(subsystem: "com.dcadolph.matboard", category: "app")
     /// Running is the preparation task, so only one runs at a time.
     private var running: Task<Void, Never>?
     /// Rerun is set when a refresh is asked for while one runs.
@@ -268,7 +268,7 @@ final class AppModel: ObservableObject {
         return manifest.items.count == 1 ? "1 photo ready" : "\(manifest.items.count) photos ready"
     }
 
-    /// RoundStatus asks the owner to open Vermeer once a pool has shown every photo. The widget
+    /// RoundStatus asks the owner to open Matboard once a pool has shown every photo. The widget
     /// itself keeps reshuffling the same photos and never shows this.
     private func roundStatus(for spec: PoolSpec) -> String? {
         guard let manifest = try? store.manifest(spec.key), !manifest.items.isEmpty else { return nil }
@@ -276,13 +276,13 @@ final class AppModel: ObservableObject {
         let used = Schedule.progress(
             now: Date(), rotation: spec.rotation, offset: offset, startSlot: manifest.startSlot, calendar: .current
         )
-        return used >= manifest.items.count ? "Open Vermeer to bring in new photos" : nil
+        return used >= manifest.items.count ? "Open Matboard to bring in new photos" : nil
     }
 
     /// Warning explains when limited access shrinks a source.
     private func warning(for spec: PoolSpec) -> String? {
         guard status == .limited, spec.source.kind != .handPicked else { return nil }
-        return "This source sees only the photos you shared with Vermeer. Allow full access to use all of them."
+        return "This source sees only the photos you shared with Matboard. Allow full access to use all of them."
     }
 
     /// SaveSet adds or replaces a set and refreshes the widgets that use it.

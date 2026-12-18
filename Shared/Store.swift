@@ -8,11 +8,11 @@ enum StoreError: Error {
     case write
 }
 
-/// Store reads and writes Vermeer's shared files in the app group container, the only channel
+/// Store reads and writes Matboard's shared files in the app group container, the only channel
 /// between the app and its widget.
 struct Store: Sendable {
     /// AppGroup is the app group both targets belong to.
-    static let appGroup = "group.com.dcadolph.vermeer"
+    static let appGroup = "group.com.dcadolph.matboard"
 
     /// Root is the directory that holds every shared file.
     let root: URL
@@ -22,11 +22,11 @@ struct Store: Sendable {
         let manager = FileManager.default
         let base = manager.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
             ?? manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return Store(root: base.appendingPathComponent("Vermeer", isDirectory: true))
+        return Store(root: base.appendingPathComponent("Matboard", isDirectory: true))
     }
 
     /// Log records store failures without photo contents.
-    private static let log = Logger(subsystem: "com.dcadolph.vermeer", category: "store")
+    private static let log = Logger(subsystem: "com.dcadolph.matboard", category: "store")
 
     /// Load decodes the file at path, or returns nil when it does not exist.
     func load<T: Decodable>(_ type: T.Type, _ path: String) throws -> T? {
