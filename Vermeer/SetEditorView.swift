@@ -20,25 +20,27 @@ struct SetEditorView: View {
                     TextField("Family, Trips, Favorites", text: $set.name)
                 }
                 Section {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 4)], spacing: 4) {
-                        ForEach(set.items, id: \.assetID) { item in
-                            Thumbnail(assetID: item.assetID, side: 80)
-                                .overlay(alignment: .topTrailing) {
-                                    if item.focus != nil {
-                                        Image(systemName: "scope")
-                                            .font(.caption2)
-                                            .padding(3)
-                                            .background(.ultraThinMaterial, in: Circle())
-                                            .padding(3)
+                    if !set.items.isEmpty {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 4)], spacing: 4) {
+                            ForEach(set.items, id: \.assetID) { item in
+                                Thumbnail(assetID: item.assetID, side: 80)
+                                    .overlay(alignment: .topTrailing) {
+                                        if item.focus != nil {
+                                            Image(systemName: "scope")
+                                                .font(.caption2)
+                                                .padding(3)
+                                                .background(.ultraThinMaterial, in: Circle())
+                                                .padding(3)
+                                        }
                                     }
-                                }
-                                .onTapGesture { focusing = item }
-                                .contextMenu {
-                                    Button("Set focus point") { focusing = item }
-                                    Button("Remove", role: .destructive) {
-                                        set.items.removeAll { $0.assetID == item.assetID }
+                                    .onTapGesture { focusing = item }
+                                    .contextMenu {
+                                        Button("Set focus point") { focusing = item }
+                                        Button("Remove", role: .destructive) {
+                                            set.items.removeAll { $0.assetID == item.assetID }
+                                        }
                                     }
-                                }
+                            }
                         }
                     }
                     Button {
@@ -127,6 +129,9 @@ struct LibraryPicker: View {
                                             .padding(4)
                                     }
                                 }
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("Photo \(position + 1)")
+                                .accessibilityAddTraits(selected.contains(id) ? [.isButton, .isSelected] : .isButton)
                                 .onTapGesture {
                                     if selected.contains(id) {
                                         selected.remove(id)

@@ -50,6 +50,7 @@ targets:
     scheme:
       testTargets:
         - VermeerTests
+        - VermeerUITests
   VermeerWidgets:
     type: app-extension
     platform: iOS
@@ -77,5 +78,16 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.dcadolph.vermeer.tests
+    dependencies:
+      - target: Vermeer
+  VermeerUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - VermeerUITests
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.dcadolph.vermeer.uitests
     dependencies:
       - target: Vermeer

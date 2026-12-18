@@ -47,6 +47,12 @@ final class PreparerTests: XCTestCase {
             XCTAssertEqual(reports.last, manifest.items.count, "test \(testNum)")
             XCTAssertFalse(preparer.needsRefill(spec, now: Date()), "test \(testNum)")
             let target = WidgetMetrics.pixelSize(for: .medium, screen: preparer.screen, scale: 3, isPad: false)
+            if let samples = ProcessInfo.processInfo.environment["VERMEER_SAMPLES"], let first = manifest.items.first {
+                let from = preparer.store.poolDirectory(spec.key).appendingPathComponent(first.file)
+                let to = URL(fileURLWithPath: samples).appendingPathComponent("look-\(testNum).jpg")
+                try? FileManager.default.removeItem(at: to)
+                try? FileManager.default.copyItem(at: from, to: to)
+            }
             for item in manifest.items {
                 let path = preparer.store.poolDirectory(spec.key).appendingPathComponent(item.file).path
                 let image = try XCTUnwrap(UIImage(contentsOfFile: path), "test \(testNum)")
