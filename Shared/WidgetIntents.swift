@@ -110,10 +110,16 @@ enum RotationChoice: String, AppEnum {
     }
 }
 
+/// PlaceholderID marks the one choice offered when the app has not saved a list yet, so the
+/// widget editor shows what to do instead of an empty list that closes on its own.
+let placeholderID = "none"
+
 /// AlbumEntity is an album offered in the widget editor, read from the list the app saved.
 struct AlbumEntity: AppEntity {
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Album"
     static var defaultQuery = AlbumQuery()
+    /// Placeholder is the choice offered before the app has listed any albums.
+    static let placeholder = AlbumEntity(id: placeholderID, title: "Open Matboard to list your albums")
 
     /// ID is the album's local identifier.
     var id: String
@@ -132,7 +138,13 @@ struct AlbumQuery: EntityQuery {
 
     /// SuggestedEntities returns every album, system albums first.
     func suggestedEntities() async throws -> [AlbumEntity] {
-        try Store.shared.albums().map { AlbumEntity(id: $0.id, title: $0.title) }
+        Self.choices(try Store.shared.albums())
+    }
+
+    /// Choices turns the saved albums into editor choices, or the placeholder when there are none.
+    static func choices(_ albums: [AlbumRef]) -> [AlbumEntity] {
+        guard !albums.isEmpty else { return [AlbumEntity.placeholder] }
+        return albums.map { AlbumEntity(id: $0.id, title: $0.title) }
     }
 }
 
@@ -140,6 +152,8 @@ struct AlbumQuery: EntityQuery {
 struct PhotoSetEntity: AppEntity {
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Photo set"
     static var defaultQuery = PhotoSetQuery()
+    /// Placeholder is the choice offered before any set exists.
+    static let placeholder = PhotoSetEntity(id: placeholderID, name: "Open Matboard to make a set")
 
     /// ID is the set's identifier as a string.
     var id: String
@@ -158,7 +172,13 @@ struct PhotoSetQuery: EntityQuery {
 
     /// SuggestedEntities returns every set.
     func suggestedEntities() async throws -> [PhotoSetEntity] {
-        try Store.shared.sets().map { PhotoSetEntity(id: $0.id.uuidString, name: $0.name) }
+        Self.choices(try Store.shared.sets())
+    }
+
+    /// Choices turns the saved sets into editor choices, or the placeholder when there are none.
+    static func choices(_ sets: [PhotoSet]) -> [PhotoSetEntity] {
+        guard !sets.isEmpty else { return [PhotoSetEntity.placeholder] }
+        return sets.map { PhotoSetEntity(id: $0.id.uuidString, name: $0.name) }
     }
 }
 
@@ -166,6 +186,8 @@ struct PhotoSetQuery: EntityQuery {
 struct PresetEntity: AppEntity {
     static var typeDisplayRepresentation: TypeDisplayRepresentation = "Preset"
     static var defaultQuery = PresetQuery()
+    /// Placeholder is the choice offered before any look is saved. Choosing it keeps the widget's own look.
+    static let placeholder = PresetEntity(id: placeholderID, name: "Open Matboard to save a look")
 
     /// ID is the preset's identifier as a string.
     var id: String
@@ -184,7 +206,13 @@ struct PresetQuery: EntityQuery {
 
     /// SuggestedEntities returns every preset.
     func suggestedEntities() async throws -> [PresetEntity] {
-        try Store.shared.presets().map { PresetEntity(id: $0.id.uuidString, name: $0.name) }
+        Self.choices(try Store.shared.presets())
+    }
+
+    /// Choices turns the saved looks into editor choices, or the placeholder when there are none.
+    static func choices(_ presets: [Preset]) -> [PresetEntity] {
+        guard !presets.isEmpty else { return [PresetEntity.placeholder] }
+        return presets.map { PresetEntity(id: $0.id.uuidString, name: $0.name) }
     }
 }
 
@@ -322,9 +350,15 @@ struct PhotoWidgetIntent: WidgetConfigurationIntent {
         switch source {
         case .album:
             guard let album else { return .incomplete("Edit the widget to choose an album.") }
+            guard album.id != placeholderID else {
+                return .incomplete("Open Matboard, then edit the widget to choose an album.")
+            }
             collection = album.id
         case .handPicked:
             guard let photoSet else { return .incomplete("Edit the widget to choose a set.") }
+            guard photoSet.id != placeholderID else {
+                return .incomplete("Make a set in Matboard, then edit the widget to choose it.")
+            }
             collection = photoSet.id
         case .library, .onThisDay:
             collection = ""

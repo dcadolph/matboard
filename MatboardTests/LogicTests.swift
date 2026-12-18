@@ -322,3 +322,41 @@ final class SpecAndLinkTests: XCTestCase {
         XCTAssertEqual(RotationChoice.manual.rotation(dailyTime: nil, calendar: calendar), .manual)
     }
 }
+
+final class EditorChoiceTests: XCTestCase {
+    /// TestEmptyListsOfferPlaceholder checks that an empty saved list still offers one choice.
+    func testEmptyListsOfferPlaceholder() {
+        XCTAssertEqual(AlbumQuery.choices([]).map(\.id), [placeholderID])
+        XCTAssertEqual(PhotoSetQuery.choices([]).map(\.id), [placeholderID])
+        XCTAssertEqual(PresetQuery.choices([]).map(\.id), [placeholderID])
+    }
+
+    /// TestSavedListsHidePlaceholder checks that saved items replace the placeholder.
+    func testSavedListsHidePlaceholder() {
+        let set = PhotoSet(id: UUID(), name: "Trips", items: [])
+        XCTAssertEqual(PhotoSetQuery.choices([set]).map(\.name), ["Trips"])
+        let album = AlbumRef(id: "a1", title: "Favorites", isSmart: true)
+        XCTAssertEqual(AlbumQuery.choices([album]).map(\.title), ["Favorites"])
+        let preset = Preset(id: UUID(), name: "Gallery", look: Look(fill: .fill, mat: .white, filter: .original, caption: .off))
+        XCTAssertEqual(PresetQuery.choices([preset]).map(\.name), ["Gallery"])
+    }
+
+    /// TestPlaceholderResolvesToGuidance checks that a chosen placeholder tells the owner what to do.
+    func testPlaceholderResolvesToGuidance() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = Store(root: root)
+        let tests: [(source: SourceKind, want: Resolution)] = [
+            (.handPicked, .incomplete("Make a set in Matboard, then edit the widget to choose it.")), // Test 0: Set.
+            (.album, .incomplete("Open Matboard, then edit the widget to choose an album.")), // Test 1: Album.
+        ]
+        for (testNum, test) in tests.enumerated() {
+            let intent = PhotoWidgetIntent()
+            intent.source = test.source
+            intent.photoSet = PhotoSetEntity.placeholder
+            intent.album = AlbumEntity.placeholder
+            let got = intent.resolve(family: .small, store: store, calendar: .current)
+            XCTAssertEqual(got, test.want, "test \(testNum)")
+        }
+    }
+}

@@ -236,8 +236,12 @@ final class AppModel: ObservableObject {
         switch intent.source {
         case .library: return "Whole library"
         case .onThisDay: return "On This Day"
-        case .album: return intent.album?.title ?? "Album"
-        case .handPicked: return intent.photoSet?.name ?? "Hand-picked set"
+        case .album:
+            guard let album = intent.album, album.id != placeholderID else { return "Album" }
+            return album.title
+        case .handPicked:
+            guard let set = intent.photoSet, set.id != placeholderID else { return "Hand-picked set" }
+            return set.name
         }
     }
 
