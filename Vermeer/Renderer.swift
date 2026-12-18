@@ -92,10 +92,10 @@ enum Renderer {
         let input = CIImage(cgImage: image)
         let blur = CIFilter.gaussianBlur()
         blur.inputImage = input.clampedToExtent()
-        blur.radius = Float(max(input.extent.width, input.extent.height) / 30)
+        blur.radius = Float(max(input.extent.width, input.extent.height) / 12)
         let dim = CIFilter.colorControls()
         dim.inputImage = blur.outputImage
-        dim.brightness = -0.08
+        dim.brightness = -0.04
         dim.saturation = 1.1
         guard let output = dim.outputImage?.cropped(to: input.extent) else { return nil }
         return context.createCGImage(output, from: input.extent)
