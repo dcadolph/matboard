@@ -207,8 +207,24 @@ final class GeometryTests: XCTestCase {
             (CGSize.zero, 1, nil, CGRect.zero),
         ]
         for (testNum, test) in tests.enumerated() {
-            let got = CropMath.cropRect(imageSize: test.size, aspect: test.aspect, focus: test.focus)
+            let focus = test.focus.map { FocusArea(subject: $0, keep: nil) }
+            let got = CropMath.cropRect(imageSize: test.size, aspect: test.aspect, focus: focus)
             XCTAssertEqual(got, test.want, "test \(testNum)")
+        }
+        let keeps: [(focus: FocusArea, want: CGRect)] = [
+            // Test 5: A person and dog filling the frame center the crop on both.
+            (FocusArea(subject: CGRect(x: 0.2, y: 0.25, width: 0.6, height: 0.5), keep: CGRect(x: 0.4, y: 0.3, width: 0.1, height: 0.1)),
+             CGRect(x: 0, y: 50, width: 300, height: 300)),
+            // Test 6: A subject taller than the crop still keeps the face near its top in view.
+            (FocusArea(subject: CGRect(x: 0.2, y: 0.02, width: 0.6, height: 0.96), keep: CGRect(x: 0.4, y: 0.02, width: 0.1, height: 0.08)),
+             CGRect(x: 0, y: 8, width: 300, height: 300)),
+            // Test 7: Faces too tall for the crop fall back to the subject's center.
+            (FocusArea(subject: CGRect(x: 0, y: 0, width: 1, height: 1), keep: CGRect(x: 0, y: 0, width: 1, height: 0.9)),
+             CGRect(x: 0, y: 50, width: 300, height: 300)),
+        ]
+        for (testNum, test) in keeps.enumerated() {
+            let got = CropMath.cropRect(imageSize: CGSize(width: 300, height: 400), aspect: 1, focus: test.focus)
+            XCTAssertEqual(got, test.want, "test \(testNum + 5)")
         }
     }
 

@@ -1,12 +1,21 @@
 import CoreGraphics
 import Foundation
 
+/// FocusArea is what a crop should show, in unit coordinates with a top-left origin.
+struct FocusArea: Equatable {
+    /// Subject covers everything worth showing: faces, people, pets, and other eye-catching parts.
+    var subject: CGRect
+    /// Keep covers what must never be cut, such as faces, when the whole subject cannot fit.
+    var keep: CGRect?
+}
+
 /// CropMath places crops and fits for prepared photos. Rects use pixels with the origin at the
 /// top left, the same space as CGImage cropping.
 enum CropMath {
     /// CropRect returns the largest rect of the given aspect inside the image, centered on the
-    /// focus rect when there is one, and kept inside the image. Focus is in unit coordinates.
-    static func cropRect(imageSize: CGSize, aspect: CGFloat, focus: CGRect?) -> CGRect {
+    /// focus subject when there is one, moved so the keep area stays whole when it fits, and kept
+    /// inside the image.
+    static func cropRect(imageSize: CGSize, aspect: CGFloat, focus: FocusArea?) -> CGRect {
         guard imageSize.width > 0, imageSize.height > 0, aspect > 0 else {
             return CGRect(origin: .zero, size: imageSize)
         }
@@ -17,10 +26,20 @@ enum CropMath {
             width = height * aspect
         }
         let center = focus.map {
-            CGPoint(x: $0.midX * imageSize.width, y: $0.midY * imageSize.height)
+            CGPoint(x: $0.subject.midX * imageSize.width, y: $0.subject.midY * imageSize.height)
         } ?? CGPoint(x: imageSize.width / 2, y: imageSize.height / 2)
-        let x = min(max(center.x - width / 2, 0), imageSize.width - width)
-        let y = min(max(center.y - height / 2, 0), imageSize.height - height)
+        var x = center.x - width / 2
+        var y = center.y - height / 2
+        if let keep = focus?.keep {
+            let box = CGRect(
+                x: keep.minX * imageSize.width, y: keep.minY * imageSize.height,
+                width: keep.width * imageSize.width, height: keep.height * imageSize.height
+            )
+            if box.width <= width { x = min(max(x, box.maxX - width), box.minX) }
+            if box.height <= height { y = min(max(y, box.maxY - height), box.minY) }
+        }
+        x = min(max(x, 0), imageSize.width - width)
+        y = min(max(y, 0), imageSize.height - height)
         return CGRect(x: x, y: y, width: width, height: height)
     }
 

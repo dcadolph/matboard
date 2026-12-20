@@ -10,7 +10,7 @@ enum Renderer {
     private static let context = CIContext(options: [.cacheIntermediates: false])
 
     /// Render returns the finished image. Focus is in unit coordinates with a top-left origin.
-    static func render(_ source: CGImage, target: CGSize, look: Look, focus: CGRect?) -> UIImage {
+    static func render(_ source: CGImage, target: CGSize, look: Look, focus: FocusArea?) -> UIImage {
         let photo = applyFilter(look.filter, to: source) ?? source
         let photoSize = CGSize(width: photo.width, height: photo.height)
         let format = UIGraphicsImageRendererFormat()
@@ -101,9 +101,9 @@ enum Renderer {
         return context.createCGImage(output, from: input.extent)
     }
 
-    /// FocusRect finds faces, or failing that the most eye-catching region, in unit coordinates
-    /// with a top-left origin. It returns nil when Vision finds nothing.
-    static func focusRect(in image: CGImage) -> CGRect? {
+    /// FocusRect finds the subject, faces and eye-catching regions together, and keeps faces
+    /// whole, in unit coordinates with a top-left origin. It returns nil when Vision finds nothing.
+    static func focusRect(in image: CGImage) -> FocusArea? {
         let faces = VNDetectFaceRectanglesRequest()
         let saliency = VNGenerateAttentionBasedSaliencyImageRequest()
         let handler = VNImageRequestHandler(cgImage: image)
@@ -112,12 +112,20 @@ enum Renderer {
         } catch {
             return nil
         }
-        var boxes = (faces.results ?? []).map(\.boundingBox)
-        if boxes.isEmpty {
-            boxes = (saliency.results?.first?.salientObjects ?? []).map(\.boundingBox)
-        }
+        let faceBoxes = (faces.results ?? []).map(\.boundingBox)
+        let salient = (saliency.results?.first?.salientObjects ?? []).map(\.boundingBox)
+        guard let subject = union(faceBoxes + salient) else { return nil }
+        return FocusArea(subject: flipped(subject), keep: union(faceBoxes).map(flipped))
+    }
+
+    /// Union returns the smallest rect around every box, or nil when there are none.
+    private static func union(_ boxes: [CGRect]) -> CGRect? {
         guard let first = boxes.first else { return nil }
-        let union = boxes.dropFirst().reduce(first) { $0.union($1) }
-        return CGRect(x: union.minX, y: 1 - union.maxY, width: union.width, height: union.height)
+        return boxes.dropFirst().reduce(first) { $0.union($1) }
+    }
+
+    /// Flipped turns a Vision box, origin at the bottom left, into a top-left origin.
+    private static func flipped(_ box: CGRect) -> CGRect {
+        CGRect(x: box.minX, y: 1 - box.maxY, width: box.width, height: box.height)
     }
 }

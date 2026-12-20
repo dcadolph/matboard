@@ -75,10 +75,10 @@ final class Preparer {
         for (number, pick) in chosen.enumerated() {
             progress(number, chosen.count)
             guard let source = await loadImage(pick.asset, target: target) else { continue }
-            var focus: CGRect?
+            var focus: FocusArea?
             if spec.look.fill == .fill, spec.look.mat != .blurred {
                 if let point = focusPoints[pick.asset.localIdentifier] {
-                    focus = CGRect(x: point.x, y: point.y, width: 0, height: 0)
+                    focus = FocusArea(subject: CGRect(x: point.x, y: point.y, width: 0, height: 0), keep: nil)
                 } else {
                     focus = Renderer.focusRect(in: source)
                 }

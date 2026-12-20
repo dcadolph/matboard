@@ -128,6 +128,10 @@ struct PoolSpec: Codable, Hashable, Sendable {
     /// Key names the pool on disk. Two widgets with the same spec share one pool. The caption
     /// only matters to preparation through whether places are needed, so date-only and no
     /// caption share a key.
+    /// RenderVersion changes whenever preparing draws photos differently, so every pool is
+    /// prepared again with the new drawing.
+    static let renderVersion = 2
+
     var key: String {
         var copy = self
         copy.look.caption = look.caption.showsPlace ? .place : .off
@@ -135,7 +139,7 @@ struct PoolSpec: Codable, Hashable, Sendable {
         encoder.outputFormatting = [.sortedKeys]
         // Encoding plain value types cannot fail, so an empty fallback is never used.
         let data = (try? encoder.encode(copy)) ?? Data()
-        let digest = SHA256.hash(data: data)
+        let digest = SHA256.hash(data: data + Data("render-\(Self.renderVersion)".utf8))
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 }
