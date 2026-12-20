@@ -80,7 +80,7 @@ struct WidgetsTab: View {
                     Text("Matboard can see only the photos you picked.")
                         .font(.subheadline)
                     HStack(spacing: 16) {
-                        Button("Add photos") { presentLimitedPicker() }
+                        Button("Add photos") { presentLimitedLibraryPicker() }
                             .buttonStyle(.bordered)
                         Button("Allow all photos") { openSettings() }
                             .buttonStyle(.borderless)
@@ -128,7 +128,7 @@ struct WidgetsTab: View {
     private var widgetSection: some View {
         Section {
             ForEach(model.widgets) { row in
-                WidgetRowView(row: row, status: model.statusText(for: row), addPhotos: presentLimitedPicker)
+                WidgetRowView(row: row, status: model.statusText(for: row), addPhotos: { presentLimitedLibraryPicker() })
                     .contentShape(Rectangle())
                     .onTapGesture { selected = row }
                     .accessibilityAddTraits(.isButton)
@@ -144,15 +144,6 @@ struct WidgetsTab: View {
     private func openSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(url)
-    }
-
-    /// PresentLimitedPicker lets the owner pick more photos for Matboard to see.
-    private func presentLimitedPicker() {
-        guard let root = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first?.keyWindow?.rootViewController
-        else { return }
-        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: root)
     }
 }
 

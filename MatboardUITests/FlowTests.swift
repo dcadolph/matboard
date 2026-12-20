@@ -39,6 +39,29 @@ final class FlowTests: XCTestCase {
         }
     }
 
+    /// TapCenter taps the middle of element. Apple's photo picker runs in another process, so
+    /// its cells never report themselves hittable.
+    private func tapCenter(_ element: XCUIElement) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
+    /// PickerCells returns the photo cells in Apple's picker, leaving out larger photos behind it.
+    private func pickerCells(_ app: XCUIApplication) -> [XCUIElement] {
+        app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo,'")).allElementsBoundByIndex
+            .filter { $0.frame.width < 200 && $0.frame.minY > 100 }
+    }
+
+    /// WaitForPickerCells waits up to ten seconds for Apple's picker to show at least two photos.
+    private func waitForPickerCells(_ app: XCUIApplication) -> [XCUIElement] {
+        for _ in 0..<20 {
+            let cells = pickerCells(app)
+            if cells.count >= 2 { return cells }
+            usleep(500_000)
+        }
+        XCTFail("the photo picker showed no photos")
+        return []
+    }
+
     /// TapContinue taps the Continue button on the card on screen, since nearby cards have one too.
     private func tapContinue(_ app: XCUIApplication) {
         let visible = app.buttons.matching(identifier: "Continue").allElementsBoundByIndex.first { $0.isHittable }
@@ -88,12 +111,26 @@ final class FlowTests: XCTestCase {
         app.textFields.firstMatch.tap()
         dismissKeyboardTip(app)
         app.textFields.firstMatch.typeText("Trips\n")
+        XCTAssertTrue(app.staticTexts["To show a whole album that keeps up with changes, choose Album as the widget's source."].exists)
         app.buttons["Add photos"].tap()
-        XCTAssertTrue(app.buttons["Photo 1"].waitForExistence(timeout: 5))
-        app.buttons["Photo 1"].tap()
-        app.buttons["Photo 2"].tap()
-        XCTAssertTrue(app.navigationBars["2 selected"].waitForExistence(timeout: 3))
+        let cells = waitForPickerCells(app)
+        snap(app, "6b-apple-picker")
+        XCTAssertGreaterThanOrEqual(cells.count, 2)
+        let firstLabel = cells[0].label
+        tapCenter(cells[0])
+        tapCenter(cells[1])
+        app.buttons["Add"].tap()
+        XCTAssertTrue(app.staticTexts["2 photos"].waitForExistence(timeout: 5))
+        app.buttons["Add photos"].tap()
+        let again = waitForPickerCells(app).first { $0.label == firstLabel }
+        XCTAssertNotNil(again, "picked photo not found again")
+        if let again { tapCenter(again) }
+        XCTAssertTrue(app.buttons["Collections"].exists)
         app.buttons["Done"].tap()
+        XCTAssertTrue(app.staticTexts["Removed 1 photo"].waitForExistence(timeout: 5))
+        snap(app, "6c-undo-banner")
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(app.staticTexts["2 photos"].waitForExistence(timeout: 3))
         app.buttons["Save"].tap()
         XCTAssertTrue(app.staticTexts["Trips"].waitForExistence(timeout: 5))
         snap(app, "7-sets")

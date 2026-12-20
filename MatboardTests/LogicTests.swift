@@ -410,3 +410,25 @@ final class CurrentPhotoTests: XCTestCase {
         XCTAssertEqual(CurrentPhoto.items(manifest, kind: .onThisDay, on: none, calendar: calendar).count, 2)
     }
 }
+
+final class SetMergeTests: XCTestCase {
+    /// TestApply checks keeps, adds, removals, and focus points across a pick.
+    func testApply() {
+        let focus = FocusPoint(x: 0.2, y: 0.8)
+        let items = [SetItem(assetID: "a", focus: focus), SetItem(assetID: "b", focus: nil), SetItem(assetID: "c", focus: nil)]
+        let tests: [(chosen: [String], wantIDs: [String], wantRemoved: [String])] = [
+            (["a", "b", "c"], ["a", "b", "c"], []), // Test 0: Nothing changed.
+            (["a", "b", "c", "d"], ["a", "b", "c", "d"], []), // Test 1: One added at the end.
+            (["c", "a"], ["a", "c"], ["b"]), // Test 2: One removed, kept order stays.
+            ([], [], ["a", "b", "c"]), // Test 3: Everything removed.
+            (["d", "d", "a"], ["a", "d"], ["b", "c"]), // Test 4: A repeated pick is added once.
+        ]
+        for (testNum, test) in tests.enumerated() {
+            let got = SetMerge.apply(items, chosen: test.chosen)
+            XCTAssertEqual(got.items.map(\.assetID), test.wantIDs, "test \(testNum)")
+            XCTAssertEqual(got.removed.map(\.assetID), test.wantRemoved, "test \(testNum)")
+        }
+        XCTAssertEqual(SetMerge.apply(items, chosen: ["a"]).items.first?.focus, focus)
+        XCTAssertEqual(SetMerge.apply(items, chosen: ["b"]).removed.first?.focus, focus)
+    }
+}

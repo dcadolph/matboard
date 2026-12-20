@@ -1,6 +1,44 @@
 import Photos
+import PhotosUI
 import SwiftUI
 import UIKit
+
+/// SetMerge applies a picker selection to a set's photos.
+enum SetMerge {
+    /// Apply keeps chosen photos in their order with their focus points, adds new ones at the end,
+    /// and returns what was removed so it can be put back.
+    static func apply(_ items: [SetItem], chosen: [String]) -> (items: [SetItem], removed: [SetItem]) {
+        let wanted = Set(chosen)
+        let kept = items.filter { wanted.contains($0.assetID) }
+        let removed = items.filter { !wanted.contains($0.assetID) }
+        var known = Set(kept.map(\.assetID))
+        var added: [SetItem] = []
+        for id in chosen where !known.contains(id) {
+            known.insert(id)
+            added.append(SetItem(assetID: id, focus: nil))
+        }
+        return (kept + added, removed)
+    }
+
+    /// Unseen counts the photos in ids that the library will not hand to Matboard.
+    static func unseen(_ ids: [String]) -> Int {
+        guard !ids.isEmpty else { return 0 }
+        return ids.count - PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).count
+    }
+}
+
+/// PresentLimitedLibraryPicker lets the owner share more photos with Matboard, then calls done.
+@MainActor
+func presentLimitedLibraryPicker(done: @escaping () -> Void = {}) {
+    guard let root = UIApplication.shared.connectedScenes
+        .compactMap({ $0 as? UIWindowScene })
+        .first?.keyWindow?.rootViewController
+    else { return }
+    let top = root.presentedViewController ?? root
+    PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: top) { _ in
+        Task { @MainActor in done() }
+    }
+}
 
 /// SetEditorView edits a hand-picked set: its name, its photos, and each photo's focus point.
 struct SetEditorView: View {
@@ -8,8 +46,16 @@ struct SetEditorView: View {
     @Environment(\.dismiss) private var dismiss
     /// Set is the set being edited.
     @State var set: PhotoSet
-    /// Picking shows the library picker.
+    /// Picking shows Apple's photo picker.
     @State private var picking = false
+    /// Selection is the picker's selection, opened with the set's photos already chosen.
+    @State private var selection: [PhotosPickerItem] = []
+    /// Removed holds the photos the last pick took out, for Undo.
+    @State private var removed: [SetItem] = []
+    /// BannerTask hides the Undo banner after a few seconds.
+    @State private var bannerTask: Task<Void, Never>?
+    /// Unseen counts set photos Matboard cannot read with limited access.
+    @State private var unseen = 0
     /// Focusing is the item whose focus point is being set.
     @State private var focusing: SetItem?
 
@@ -18,6 +64,14 @@ struct SetEditorView: View {
             Form {
                 Section("Name") {
                     TextField("Family, Trips, Favorites", text: $set.name)
+                }
+                if unseen > 0 {
+                    Section {
+                        Text("Matboard can't see \(unseen) of these photos yet.")
+                        Button("Share them") {
+                            presentLimitedLibraryPicker { unseen = SetMerge.unseen(set.items.map(\.assetID)) }
+                        }
+                    }
                 }
                 Section {
                     if !set.items.isEmpty {
@@ -44,12 +98,19 @@ struct SetEditorView: View {
                         }
                     }
                     Button {
+                        selection = set.items.map { PhotosPickerItem(itemIdentifier: $0.assetID) }
                         picking = true
                     } label: {
                         Label("Add photos", systemImage: "plus")
                     }
                 } header: {
-                    Text(set.items.count == 1 ? "1 photo" : "\(set.items.count) photos")
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(set.items.count == 1 ? "1 photo" : "\(set.items.count) photos")
+                        Text("To show a whole album that keeps up with changes, choose Album as the widget's source.")
+                            .font(.footnote)
+                            .textCase(nil)
+                            .foregroundStyle(.secondary)
+                    }
                 } footer: {
                     Text("Tap a photo to choose the point its crop keeps in view. Touch and hold to remove it.")
                 }
@@ -71,13 +132,30 @@ struct SetEditorView: View {
                     .disabled(set.items.isEmpty)
                 }
             }
-            .sheet(isPresented: $picking) {
-                LibraryPicker(selected: Set(set.items.map(\.assetID))) { chosen in
-                    let kept = set.items.filter { chosen.contains($0.assetID) }
-                    let known = Set(kept.map(\.assetID))
-                    set.items = kept + chosen.filter { !known.contains($0) }.map { SetItem(assetID: $0, focus: nil) }
+            .photosPicker(
+                isPresented: $picking, selection: $selection, maxSelectionCount: nil,
+                selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current,
+                photoLibrary: .shared()
+            )
+            .onChange(of: selection) { _, picked in
+                applyPick(picked.compactMap(\.itemIdentifier))
+            }
+            .overlay(alignment: .bottom) {
+                if !removed.isEmpty {
+                    HStack {
+                        Text(removed.count == 1 ? "Removed 1 photo" : "Removed \(removed.count) photos")
+                        Spacer()
+                        Button("Undo") { undoRemove() }
+                            .fontWeight(.semibold)
+                    }
+                    .padding()
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .padding()
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .environmentObject(model)
+            }
+            .onAppear {
+                if model.status == .limited { unseen = SetMerge.unseen(set.items.map(\.assetID)) }
             }
             .sheet(item: Binding(
                 get: { focusing.map { FocusTarget(item: $0) } },
@@ -93,83 +171,38 @@ struct SetEditorView: View {
     }
 }
 
+extension SetEditorView {
+    /// ApplyPick updates the set from the picker, offering Undo when photos were taken out.
+    private func applyPick(_ chosen: [String]) {
+        guard chosen != set.items.map(\.assetID) else { return }
+        let result = SetMerge.apply(set.items, chosen: chosen)
+        set.items = result.items
+        unseen = model.status == .limited ? SetMerge.unseen(result.items.map(\.assetID)) : 0
+        guard !result.removed.isEmpty else { return }
+        withAnimation { removed = result.removed }
+        bannerTask?.cancel()
+        bannerTask = Task {
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            withAnimation { removed = [] }
+        }
+    }
+
+    /// UndoRemove puts the last removed photos back with their focus points.
+    private func undoRemove() {
+        bannerTask?.cancel()
+        let present = Set(set.items.map(\.assetID))
+        set.items += removed.filter { !present.contains($0.assetID) }
+        withAnimation { removed = [] }
+    }
+}
+
 /// FocusTarget wraps a set item so it can drive a sheet.
 struct FocusTarget: Identifiable {
     /// Item is the item being focused.
     var item: SetItem
 
     var id: String { item.assetID }
-}
-
-/// LibraryPicker shows every photo Matboard can see and lets the owner pick several.
-struct LibraryPicker: View {
-    @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
-    /// Selected holds the chosen local identifiers.
-    @State var selected: Set<String>
-    /// Done receives the chosen identifiers, newest first.
-    var done: ([String]) -> Void
-    /// Assets is the visible library, newest first.
-    @State private var assets: PHFetchResult<PHAsset>?
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                if let assets {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 90), spacing: 2)], spacing: 2) {
-                        ForEach(0..<assets.count, id: \.self) { position in
-                            let id = assets.object(at: position).localIdentifier
-                            Thumbnail(assetID: id, side: 90)
-                                .overlay(alignment: .bottomTrailing) {
-                                    if selected.contains(id) {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .symbolRenderingMode(.palette)
-                                            .foregroundStyle(.white, Color.accentColor)
-                                            .font(.title3)
-                                            .padding(4)
-                                    }
-                                }
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel("Photo \(position + 1)")
-                                .accessibilityAddTraits(selected.contains(id) ? [.isButton, .isSelected] : .isButton)
-                                .onTapGesture {
-                                    if selected.contains(id) {
-                                        selected.remove(id)
-                                    } else {
-                                        selected.insert(id)
-                                    }
-                                }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("\(selected.count) selected")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        var ordered: [String] = []
-                        assets?.enumerateObjects { asset, _, _ in
-                            if selected.contains(asset.localIdentifier) {
-                                ordered.append(asset.localIdentifier)
-                            }
-                        }
-                        done(ordered)
-                        dismiss()
-                    }
-                }
-            }
-            .task {
-                let options = PHFetchOptions()
-                options.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
-                options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-                assets = PHAsset.fetchAssets(with: options)
-            }
-        }
-    }
 }
 
 /// FocusEditor shows one photo and lets the owner tap the point to keep in view.
