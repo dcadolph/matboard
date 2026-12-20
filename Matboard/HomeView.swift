@@ -1,4 +1,5 @@
 import Photos
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -71,8 +72,22 @@ struct WidgetsTab: View {
     @ViewBuilder
     private var accessSection: some View {
         switch model.status {
-        case .authorized, .limited:
+        case .authorized:
             EmptyView()
+        case .limited:
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Matboard can see only the photos you picked.")
+                        .font(.subheadline)
+                    HStack(spacing: 16) {
+                        Button("Add photos") { presentLimitedPicker() }
+                            .buttonStyle(.bordered)
+                        Button("Allow all photos") { openSettings() }
+                            .buttonStyle(.borderless)
+                            .font(.subheadline)
+                    }
+                }
+            }
         case .notDetermined:
             Section {
                 Text("Matboard needs your photos to fill your widgets. They stay on this device.")
@@ -113,12 +128,10 @@ struct WidgetsTab: View {
     private var widgetSection: some View {
         Section {
             ForEach(model.widgets) { row in
-                Button {
-                    selected = row
-                } label: {
-                    WidgetRowView(row: row, status: model.statusText(for: row))
-                }
-                .tint(.primary)
+                WidgetRowView(row: row, status: model.statusText(for: row), addPhotos: presentLimitedPicker)
+                    .contentShape(Rectangle())
+                    .onTapGesture { selected = row }
+                    .accessibilityAddTraits(.isButton)
             }
         } header: {
             Text("Your widgets")
@@ -132,6 +145,15 @@ struct WidgetsTab: View {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(url)
     }
+
+    /// PresentLimitedPicker lets the owner pick more photos for Matboard to see.
+    private func presentLimitedPicker() {
+        guard let root = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first?.keyWindow?.rootViewController
+        else { return }
+        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: root)
+    }
 }
 
 /// WidgetRowView is one widget in the list: the photo it shows, its size, source, and status.
@@ -140,6 +162,8 @@ struct WidgetRowView: View {
     var row: WidgetRow
     /// Status is the row's status, with progress while preparing.
     var status: String
+    /// AddPhotos opens the picker that shares more photos with Matboard.
+    var addPhotos: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -152,10 +176,19 @@ struct WidgetRowView: View {
                 Text(status)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if let warning = row.warning {
-                    Text(warning)
+                if status == AppModel.noMatch {
+                    Text("Touch and hold the widget and tap Edit Widget to change its photos.")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(.secondary)
+                }
+                if let warning = row.warning {
+                    Button(action: addPhotos) {
+                        Text(warning)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .buttonStyle(.borderless)
                 }
             }
         }

@@ -39,6 +39,13 @@ final class FlowTests: XCTestCase {
         }
     }
 
+    /// TapContinue taps the Continue button on the card on screen, since nearby cards have one too.
+    private func tapContinue(_ app: XCUIApplication) {
+        let visible = app.buttons.matching(identifier: "Continue").allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(visible, "no Continue button on screen")
+        visible?.tap()
+    }
+
     /// TestFirstRunAndSet walks the first-run cards, grants access, then makes a two-photo set.
     func testFirstRunAndSet() {
         let app = XCUIApplication()
@@ -54,10 +61,13 @@ final class FlowTests: XCTestCase {
             allow.tap()
             allowPhotos(app)
         }
-        XCTAssertTrue(app.staticTexts["Add a widget."].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["All set"].waitForExistence(timeout: 8))
+        snap(app, "2b-card-access-answered")
+        tapContinue(app)
+        XCTAssertTrue(app.staticTexts["Add a widget."].waitForExistence(timeout: 3))
         sleep(2)
         snap(app, "3-card-add-widget")
-        app.swipeLeft()
+        tapContinue(app)
         XCTAssertTrue(app.staticTexts["Make it yours."].waitForExistence(timeout: 3))
         snap(app, "4-card-make-it-yours")
         app.buttons["Done"].tap()

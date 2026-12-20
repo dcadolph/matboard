@@ -121,8 +121,11 @@ struct FirstRunView: View {
         switch card {
         case .access:
             if let accessNote {
-                Text(accessNote)
-                    .font(.headline)
+                VStack(spacing: 10) {
+                    Text(accessNote)
+                        .font(.headline)
+                    continueButton(from: .access)
+                }
             } else {
                 VStack(spacing: 10) {
                     Button("Allow Photos") { allowPhotos() }
@@ -136,9 +139,16 @@ struct FirstRunView: View {
             doneButton
         case .addWidget where cards.count == 1:
             doneButton
-        default:
-            EmptyView()
+        case .welcome, .addWidget:
+            continueButton(from: card)
         }
+    }
+
+    /// ContinueButton moves to the card after card.
+    private func continueButton(from card: Card) -> some View {
+        Button("Continue") { advance(from: card) }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
     }
 
     /// DoneButton closes the cards.
@@ -153,8 +163,6 @@ struct FirstRunView: View {
         Task {
             let status = await model.requestAccessNow()
             withAnimation { accessNote = note(for: status) }
-            try? await Task.sleep(for: .seconds(1.2))
-            advance(from: .access)
         }
     }
 

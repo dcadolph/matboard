@@ -63,6 +63,9 @@ final class AppModel: ObservableObject {
     /// Problem is the last error worth showing.
     @Published var problem: String?
 
+    /// NoMatch is the status of a widget whose settings match no photos.
+    static let noMatch = "No photos match this widget's settings"
+
     /// Store is the shared store.
     let store = Store.shared
     /// Log records failures without photo contents.
@@ -278,7 +281,7 @@ final class AppModel: ObservableObject {
     /// Status describes a pool in words.
     private func status(for key: String) -> String {
         guard let manifest = try? store.manifest(key) else { return "Not ready yet" }
-        return manifest.items.isEmpty ? "No photos match this widget's settings" : "Ready"
+        return manifest.items.isEmpty ? Self.noMatch : "Ready"
     }
 
     /// RoundStatus asks the owner to open Matboard once a pool has shown every photo. The widget
