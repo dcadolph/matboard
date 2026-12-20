@@ -26,41 +26,51 @@ struct PhotoEntry: TimelineEntry {
     var photo: PhotoContent?
     /// Message explains why there is no photo.
     var message: String
+    /// Link is where tapping the message goes.
+    var link: URL?
 }
 
-/// PhotoProvider builds timelines from pools the app already prepared. It never touches the
-/// photo library, so it stays well inside the extension's memory limit.
+/// PhotoProvider builds timelines from prepared pools. When a widget's pool is empty it
+/// prepares a few small photos itself, then borrows a photo from another pool with the same
+/// source, and only then asks to be tapped.
 struct PhotoProvider: AppIntentTimelineProvider {
     /// NeedsAccess is the message shown before the app can read photos.
     static let needsAccess = "Tap to choose photos"
-    /// NeedsPrepare is the message shown before the app has prepared this widget's photos.
-    static let needsPrepare = "Open Matboard to get these photos ready"
+    /// NeedsPrepare is the message shown when nothing else worked.
+    static let needsPrepare = "Tap to get photos ready"
+    /// Retry is how soon a widget showing a borrowed photo or the message tries again.
+    static let retry: TimeInterval = 15 * 60
 
     /// Placeholder returns the entry shown while the widget loads.
     func placeholder(in context: Context) -> PhotoEntry {
-        PhotoEntry(date: Date(), photo: nil, message: "Matboard")
+        PhotoEntry(date: Date(), photo: nil, message: "Matboard", link: Links.setup)
     }
 
-    /// Snapshot returns the entry for the widget gallery and transitions.
+    /// Snapshot returns the entry for the widget gallery and transitions. The gallery never
+    /// prepares photos.
     func snapshot(for configuration: PhotoWidgetIntent, in context: Context) async -> PhotoEntry {
-        entries(for: configuration, family: Family(context.family), now: Date()).entries.first
-            ?? placeholder(in: context)
+        await entries(
+            for: configuration, family: Family(context.family), now: Date(), mayPrepare: !context.isPreview
+        ).entries.first ?? placeholder(in: context)
     }
 
     /// Timeline returns up to a day of entries.
     func timeline(for configuration: PhotoWidgetIntent, in context: Context) async -> Timeline<PhotoEntry> {
-        let result = entries(for: configuration, family: Family(context.family), now: Date())
+        let result = await entries(
+            for: configuration, family: Family(context.family), now: Date(), mayPrepare: !context.isPreview
+        )
         return Timeline(entries: result.entries, policy: result.policy)
     }
 
     /// Entries builds the entries and reload policy for one widget.
     func entries(
-        for configuration: PhotoWidgetIntent, family: Family, now: Date
-    ) -> (entries: [PhotoEntry], policy: TimelineReloadPolicy) {
+        for configuration: PhotoWidgetIntent, family: Family, now: Date, mayPrepare: Bool
+    ) async -> (entries: [PhotoEntry], policy: TimelineReloadPolicy) {
         let store = Store.shared
         let calendar = Calendar.current
-        func message(_ text: String) -> ([PhotoEntry], TimelineReloadPolicy) {
-            ([PhotoEntry(date: now, photo: nil, message: text)], .never)
+        func message(_ text: String, link: URL = Links.setup, retry: Bool = false) -> ([PhotoEntry], TimelineReloadPolicy) {
+            ([PhotoEntry(date: now, photo: nil, message: text, link: link)],
+             retry ? .after(now.addingTimeInterval(Self.retry)) : .never)
         }
         guard let access = try? store.access(), access.granted else { return message(Self.needsAccess) }
         let spec: PoolSpec
@@ -69,8 +79,20 @@ struct PhotoProvider: AppIntentTimelineProvider {
         case .ready(let ready): spec = ready
         }
         let key = spec.key
-        guard let manifest = try? store.manifest(key), !manifest.items.isEmpty else {
-            return message(Self.needsPrepare)
+        var manifest = try? store.manifest(key)
+        if manifest?.items.isEmpty ?? true, mayPrepare {
+            let metrics = store.deviceMetrics() ?? DeviceMetrics(width: 393, height: 852, scale: 3, isPad: false)
+            if await QuickFill.fill(
+                spec, family: family, target: metrics.pixelSize(for: family), store: store, now: now, calendar: calendar
+            ) {
+                manifest = try? store.manifest(key)
+            }
+        }
+        guard let manifest, !manifest.items.isEmpty else {
+            if let borrowed = borrow(spec, configuration: configuration, family: family, store: store, now: now) {
+                return ([borrowed], .after(now.addingTimeInterval(Self.retry)))
+            }
+            return message(Self.needsPrepare, link: Links.prepare(poolKey: key), retry: true)
         }
         let offset = ((try? store.state(key))?.offset ?? 0) + (configuration.start ?? 0)
         let directory = store.poolDirectory(key)
@@ -88,22 +110,53 @@ struct PhotoProvider: AppIntentTimelineProvider {
         )
         let entries = scheduled.map { slot -> PhotoEntry in
             let item = items(on: slot.date)[slot.index]
-            let caption = CaptionText.text(
-                mode: spec.look.caption, date: item.date, place: item.place,
-                locale: .current, timeZone: calendar.timeZone
-            )
             let content = PhotoContent(
                 imagePath: directory.appendingPathComponent(item.file).path,
-                caption: caption,
+                caption: caption(spec.look.caption, item: item, calendar: calendar),
                 assetID: item.assetID,
                 poolKey: key,
                 showNext: configuration.showNext && family != .small,
                 fit: spec.look.fill == .fit && spec.look.mat == .bare
             )
-            return PhotoEntry(date: slot.date, photo: content, message: "")
+            return PhotoEntry(date: slot.date, photo: content, message: "", link: nil)
         }
         let policy: TimelineReloadPolicy = spec.rotation == .manual ? .never : .atEnd
         return (entries, policy)
+    }
+
+    /// Borrow returns a photo from another prepared pool with the same source, preferring one of
+    /// the same shape and look. A photo drawn with another look is shown whole.
+    private func borrow(
+        _ spec: PoolSpec, configuration: PhotoWidgetIntent, family: Family, store: Store, now: Date
+    ) -> PhotoEntry? {
+        let candidates = store.manifests().values.filter {
+            $0.key != spec.key && $0.spec.source == spec.source && !$0.items.isEmpty
+        }
+        let best = candidates.max { left, right in
+            func score(_ manifest: PoolManifest) -> Int {
+                (manifest.spec.look == spec.look ? 2 : 0) + (manifest.spec.shape == spec.shape ? 1 : 0)
+            }
+            return score(left) < score(right)
+        }
+        guard let best else { return nil }
+        let calendar = Calendar.current
+        let offset = ((try? store.state(best.key))?.offset ?? 0) + (configuration.start ?? 0)
+        guard let item = CurrentPhoto.item(best, spec: best.spec, offset: offset, now: now, calendar: calendar)
+        else { return nil }
+        let content = PhotoContent(
+            imagePath: store.poolDirectory(best.key).appendingPathComponent(item.file).path,
+            caption: caption(spec.look.caption, item: item, calendar: calendar),
+            assetID: item.assetID,
+            poolKey: best.key,
+            showNext: false,
+            fit: best.spec.look != spec.look || (spec.look.fill == .fit && spec.look.mat == .bare)
+        )
+        return PhotoEntry(date: now, photo: content, message: "", link: nil)
+    }
+
+    /// Caption returns the words drawn over a photo.
+    private func caption(_ mode: CaptionMode, item: PoolItem, calendar: Calendar) -> String? {
+        CaptionText.text(mode: mode, date: item.date, place: item.place, locale: .current, timeZone: calendar.timeZone)
     }
 }
 
@@ -116,7 +169,9 @@ struct PhotoWidgetView: View {
         if let photo = entry.photo, let image = UIImage(contentsOfFile: photo.imagePath) {
             PhotoFace(photo: photo, image: image)
         } else {
-            MessageFace(text: entry.photo == nil ? entry.message : PhotoProvider.needsPrepare)
+            MessageFace(
+                text: entry.photo == nil ? entry.message : PhotoProvider.needsPrepare, link: entry.link ?? Links.setup
+            )
         }
     }
 }
@@ -172,6 +227,8 @@ struct PhotoFace: View {
 struct MessageFace: View {
     /// Text is the explanation.
     var text: String
+    /// Link is where tapping goes.
+    var link: URL
 
     var body: some View {
         VStack(spacing: 8) {
@@ -184,7 +241,7 @@ struct MessageFace: View {
         .foregroundStyle(.white.opacity(0.85))
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .widgetURL(Links.setup)
+        .widgetURL(link)
     }
 }
 

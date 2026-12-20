@@ -16,13 +16,25 @@ struct Store: Sendable {
 
     /// Root is the directory that holds every shared file.
     let root: URL
+    /// DiagnosticsRoot holds measurement logs. On a device it sits where the cable tools can copy
+    /// it from, outside Root.
+    let diagnosticsRoot: URL
+
+    /// Init makes a store at root, with diagnostics inside it unless placed elsewhere.
+    init(root: URL, diagnosticsRoot: URL? = nil) {
+        self.root = root
+        self.diagnosticsRoot = diagnosticsRoot ?? root.appendingPathComponent("diagnostics", isDirectory: true)
+    }
 
     /// Shared is the store inside the app group container.
     static var shared: Store {
         let manager = FileManager.default
         let base = manager.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
             ?? manager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return Store(root: base.appendingPathComponent("Matboard", isDirectory: true))
+        return Store(
+            root: base.appendingPathComponent("Matboard", isDirectory: true),
+            diagnosticsRoot: base.appendingPathComponent("Library/Diagnostics", isDirectory: true)
+        )
     }
 
     /// Log records store failures without photo contents.
@@ -106,15 +118,96 @@ struct Store: Sendable {
         try load(PoolManifest.self, "pools/\(key)/manifest.json")
     }
 
-    /// SaveManifest replaces a pool's manifest and removes images it no longer lists.
+    /// SaveManifest replaces a pool's manifest. Images it stops listing are removed by whoever
+    /// replaced them, since another process may be writing an image it has not listed yet.
     func saveManifest(_ manifest: PoolManifest) throws {
         try save(manifest, "pools/\(manifest.key)/manifest.json")
+    }
+
+    /// RemoveImage deletes one prepared image.
+    func removeImage(_ file: String, key: String) {
+        try? FileManager.default.removeItem(at: poolDirectory(key).appendingPathComponent(file))
+    }
+
+    /// Sweep deletes images a pool's manifest does not list and that are older than age, left
+    /// behind by work that stopped partway.
+    func sweep(_ key: String, olderThan age: TimeInterval, now: Date) {
+        guard let manifest = try? manifest(key) else { return }
         let keep = Set(manifest.items.map(\.file) + ["manifest.json"])
-        let directory = poolDirectory(manifest.key)
+        let directory = poolDirectory(key)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         for name in names where !keep.contains(name) {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            let url = directory.appendingPathComponent(name)
+            let made = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if let made, now.timeIntervalSince(made) < age { continue }
+            try? FileManager.default.removeItem(at: url)
         }
+    }
+
+    /// Manifests returns every pool manifest that can be read, keyed by pool key.
+    func manifests() -> [String: PoolManifest] {
+        let directory = root.appendingPathComponent("pools", isDirectory: true)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        var found: [String: PoolManifest] = [:]
+        for name in names {
+            if let manifest = try? manifest(name) { found[name] = manifest }
+        }
+        return found
+    }
+
+    /// WithLock runs body while holding the pool's lock, shared by the app and the widget, so
+    /// read-change-write steps on a manifest or history never interleave.
+    func withLock<T>(_ key: String, _ body: () throws -> T) throws -> T {
+        let directory = root.appendingPathComponent("locks", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let path = directory.appendingPathComponent("\(key).lock").path
+        let handle = open(path, O_CREAT | O_RDWR, 0o644)
+        guard handle >= 0 else { throw StoreError.write }
+        defer { close(handle) }
+        guard flock(handle, LOCK_EX) == 0 else { throw StoreError.write }
+        defer { flock(handle, LOCK_UN) }
+        return try body()
+    }
+
+    /// DeviceMetrics returns the screen the app last ran on.
+    func deviceMetrics() -> DeviceMetrics? { try? load(DeviceMetrics.self, "config/device.json") }
+
+    /// SaveDeviceMetrics records the screen for the widget and background work.
+    func saveDeviceMetrics(_ metrics: DeviceMetrics) throws {
+        guard deviceMetrics() != metrics else { return }
+        try save(metrics, "config/device.json")
+    }
+
+    /// Bytes returns the disk space everything under Root uses.
+    func bytes() -> Int { Self.bytes(in: root) }
+
+    /// Bytes returns the disk space a directory's files use.
+    static func bytes(in directory: URL) -> Int {
+        let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
+        guard let walk = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: keys) else {
+            return 0
+        }
+        var total = 0
+        for case let url as URL in walk {
+            let values = try? url.resourceValues(forKeys: Set(keys))
+            total += values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? 0
+        }
+        return total
+    }
+
+    /// AppendDiagnostic adds an entry to a measurement log, keeping the most recent 60.
+    func appendDiagnostic<T: Codable>(_ entry: T, log name: String) {
+        let url = diagnosticsRoot.appendingPathComponent("\(name).json")
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        var entries = (try? Data(contentsOf: url)).flatMap { try? decoder.decode([T].self, from: $0) } ?? []
+        entries.append(entry)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(Array(entries.suffix(60))) else { return }
+        try? FileManager.default.createDirectory(at: diagnosticsRoot, withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
     }
 
     /// State returns what a pool's widgets changed on their own.
@@ -138,7 +231,7 @@ struct Store: Sendable {
     /// RemovePools deletes every pool, state, and history file whose key is not in keep.
     func removePools(except keep: Set<String>) {
         let manager = FileManager.default
-        for folder in ["pools", "state", "history"] {
+        for folder in ["pools", "state", "history", "locks"] {
             let directory = root.appendingPathComponent(folder, isDirectory: true)
             let names = (try? manager.contentsOfDirectory(atPath: directory.path)) ?? []
             for name in names {

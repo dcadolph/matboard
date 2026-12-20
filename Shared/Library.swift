@@ -1,0 +1,191 @@
+import Darwin
+import Foundation
+import os
+import Photos
+import UIKit
+
+/// PrepareError lists why a pool could not be prepared.
+enum PrepareError: Error, Equatable {
+    case missingAlbum
+    case missingSet
+    case noPhotos
+}
+
+/// Library reads photos for pools. The app and the widget both use it, the widget only for a
+/// few small photos at a time.
+enum Library {
+    /// Log records failures without photo contents.
+    private static let log = Logger(subsystem: "com.dcadolph.matboard", category: "library")
+
+    /// Choose picks up to count new photos for a pool and updates its history. Day limits the
+    /// pick to one On This Day day. Exclude holds photos the pool already has.
+    static func choose(
+        _ spec: PoolSpec, count: Int, day: Date?, history: inout History, exclude: Set<String>, store: Store,
+        calendar: Calendar
+    ) throws -> [PHAsset] {
+        guard count > 0 else { return [] }
+        let assets: PHFetchResult<PHAsset>
+        if let day {
+            let intervals = OnThisDay.intervals(for: day, yearsBack: OnThisDay.yearsBack, calendar: calendar)
+            guard !intervals.isEmpty else { return [] }
+            let options = fetchOptions(spec.filter)
+            let range = NSCompoundPredicate(orPredicateWithSubpredicates: intervals.map {
+                NSPredicate(format: "creationDate >= %@ AND creationDate < %@", $0.start as NSDate, $0.end as NSDate)
+            })
+            options.predicate = NSCompoundPredicate(
+                andPredicateWithSubpredicates: [options.predicate, range].compactMap { $0 }
+            )
+            assets = PHAsset.fetchAssets(with: options)
+        } else {
+            assets = try fetch(spec, store: store)
+        }
+        let orientation = spec.source.kind == .handPicked ? .all : spec.filter.orientation
+        var rng = SystemRandomNumberGenerator()
+        let result = Selection.pick(
+            count: assets.count,
+            limit: count,
+            order: spec.order,
+            history: history,
+            id: { assets.object(at: $0).localIdentifier },
+            eligible: { position in
+                let asset = assets.object(at: position)
+                guard !exclude.contains(asset.localIdentifier) else { return false }
+                switch orientation {
+                case .all: return true
+                case .landscape: return asset.pixelWidth > asset.pixelHeight
+                case .portrait: return asset.pixelHeight > asset.pixelWidth
+                }
+            },
+            rng: &rng
+        )
+        history = result.history
+        return result.positions.map { assets.object(at: $0) }
+    }
+
+    /// Fetch returns the source's photos, newest first.
+    static func fetch(_ spec: PoolSpec, store: Store) throws -> PHFetchResult<PHAsset> {
+        switch spec.source.kind {
+        case .library, .onThisDay:
+            return PHAsset.fetchAssets(with: fetchOptions(spec.filter))
+        case .album:
+            let albums = PHAssetCollection.fetchAssetCollections(
+                withLocalIdentifiers: [spec.source.collectionID], options: nil
+            )
+            guard let album = albums.firstObject else { throw PrepareError.missingAlbum }
+            return PHAsset.fetchAssets(in: album, options: fetchOptions(spec.filter))
+        case .handPicked:
+            guard let set = try store.sets().first(where: { $0.id.uuidString == spec.source.collectionID }) else {
+                throw PrepareError.missingSet
+            }
+            let options = PHFetchOptions()
+            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+            return PHAsset.fetchAssets(withLocalIdentifiers: set.items.map(\.assetID), options: options)
+        }
+    }
+
+    /// FetchOptions builds the image-only, newest-first fetch for a filter. Hand-picked sets skip
+    /// these filters, since the owner chose each photo.
+    static func fetchOptions(_ filter: SourceFilter) -> PHFetchOptions {
+        var parts = [NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)]
+        if filter.skipScreenshots {
+            parts.append(NSPredicate(
+                format: "(mediaSubtypes & %d) == 0", PHAssetMediaSubtype.photoScreenshot.rawValue
+            ))
+        }
+        if !filter.includeLivePhotos {
+            parts.append(NSPredicate(format: "(mediaSubtypes & %d) == 0", PHAssetMediaSubtype.photoLive.rawValue))
+        }
+        let options = PHFetchOptions()
+        options.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: parts)
+        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        return options
+    }
+
+    /// Asset returns the photo with a local identifier, or nil when it is gone.
+    static func asset(_ id: String) -> PHAsset? {
+        PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
+    }
+
+    /// FocusPoints returns the focus points the owner set for a hand-picked pool.
+    static func focusPoints(_ spec: PoolSpec, store: Store) -> [String: FocusPoint] {
+        guard spec.source.kind == .handPicked,
+              let set = (try? store.sets())?.first(where: { $0.id.uuidString == spec.source.collectionID })
+        else { return [:] }
+        var points: [String: FocusPoint] = [:]
+        for item in set.items {
+            if let focus = item.focus { points[item.assetID] = focus }
+        }
+        return points
+    }
+
+    /// LoadImage asks Photos for the photo at a size that covers target. Network allows iCloud
+    /// downloads; the widget leaves it off and skips photos not on the device.
+    static func loadImage(_ asset: PHAsset, target: CGSize, network: Bool) async -> CGImage? {
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.isNetworkAccessAllowed = network
+        options.resizeMode = .fast
+        let image: UIImage? = await withCheckedContinuation { continuation in
+            PHImageManager.default().requestImage(
+                for: asset, targetSize: target, contentMode: .aspectFill, options: options
+            ) { image, _ in
+                continuation.resume(returning: image)
+            }
+        }
+        guard let image else {
+            log.notice("photo unavailable: skipping")
+            return nil
+        }
+        return upright(image)
+    }
+
+    /// Upright returns the image's pixels with its orientation applied.
+    private static func upright(_ image: UIImage) -> CGImage? {
+        if image.imageOrientation == .up, let pixels = image.cgImage { return pixels }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }.cgImage
+    }
+
+    /// Draw renders a photo with the look at target and encodes it for the pool.
+    static func draw(_ source: CGImage, target: CGSize, look: Look, focusPoint: FocusPoint?) -> ImageFile.Encoded? {
+        var focus: FocusArea?
+        if look.fill == .fill, look.mat != .blurred {
+            if let point = focusPoint {
+                focus = FocusArea(subject: CGRect(x: point.x, y: point.y, width: 0, height: 0), keep: nil)
+            } else {
+                focus = Renderer.focusRect(in: source)
+            }
+        }
+        let image = Renderer.render(source, target: target, look: look, focus: focus)
+        guard let pixels = image.cgImage else { return nil }
+        return ImageFile.encode(pixels)
+    }
+
+    /// Write saves an encoded image into a pool under a new name and returns the name.
+    static func write(_ encoded: ImageFile.Encoded, key: String, store: Store) throws -> String {
+        let directory = store.poolDirectory(key)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = "\(UUID().uuidString.prefix(12).lowercased()).\(encoded.fileExtension)"
+        try encoded.data.write(to: directory.appendingPathComponent(file), options: .atomic)
+        return file
+    }
+}
+
+/// Memory reads this process's memory use, the number iOS holds a widget extension to.
+enum Memory {
+    /// Footprint returns the physical footprint in bytes, or zero when it cannot be read.
+    static func footprint() -> Int {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? Int(info.phys_footprint) : 0
+    }
+}

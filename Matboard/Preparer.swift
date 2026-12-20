@@ -2,28 +2,27 @@ import CoreLocation
 import Foundation
 import os
 import Photos
-import UIKit
 
-/// PrepareError lists why a pool could not be prepared.
-enum PrepareError: Error, Equatable {
-    case missingAlbum
-    case missingSet
-    case noPhotos
+/// PoolJob is one pool and the widgets that read it.
+struct PoolJob: Equatable {
+    /// Spec decides what the pool holds.
+    var spec: PoolSpec
+    /// Families are the sizes of the widgets reading the pool.
+    var families: Set<Family>
+    /// Starts are the hidden starts of the widgets reading the pool.
+    var starts: [Int]
 }
 
-/// Preparer fills pools: it reads the photo library, renders each chosen photo at the widget's
-/// size, and writes the pool for the widget. It runs only while the app is open.
+/// Preparer fills pools a few photos at a time: it reads the photo library, draws each chosen
+/// photo at the pool's size, and adds it to the pool at once, so widgets keep showing what they
+/// have while work goes on. It runs in the app, in front or in the background.
 final class Preparer {
     /// Store is where pools are written.
     let store: Store
     /// Calendar decides days and rotation slots.
     let calendar: Calendar
-    /// Screen is the screen size in points, used to size prepared photos.
-    let screen: CGSize
-    /// Scale is the screen's pixels per point.
-    let scale: CGFloat
-    /// IsPad selects iPad widget sizes.
-    let isPad: Bool
+    /// Metrics sizes prepared photos.
+    let metrics: DeviceMetrics
 
     /// Log records preparation failures without photo contents.
     private static let log = Logger(subsystem: "com.dcadolph.matboard", category: "prepare")
@@ -33,223 +32,196 @@ final class Preparer {
     private var geocodingStopped = false
 
     /// Init makes a preparer for the given screen.
-    init(store: Store, calendar: Calendar, screen: CGSize, scale: CGFloat, isPad: Bool) {
+    init(store: Store, calendar: Calendar, metrics: DeviceMetrics) {
         self.store = store
         self.calendar = calendar
-        self.screen = screen
-        self.scale = scale
-        self.isPad = isPad
+        self.metrics = metrics
     }
 
-    /// NeedsRefill reports whether a pool is missing, used up, or out of date.
-    func needsRefill(_ spec: PoolSpec, now: Date) -> Bool {
-        let key = spec.key
-        guard let manifest = try? store.manifest(key), !manifest.items.isEmpty else { return true }
-        if spec.source.kind == .onThisDay {
-            let wanted = OnThisDay.dayKey(now, calendar: calendar)
-            let covered = Set(manifest.items.compactMap(\.dayKey))
-            let soon = calendar.date(byAdding: .day, value: 2, to: now).map { OnThisDay.dayKey($0, calendar: calendar) }
-            return !covered.contains(wanted) || (soon.map { !covered.contains($0) } ?? false)
-                || calendar.dateComponents([.day], from: manifest.createdAt, to: now).day ?? 0 >= 5
-        }
-        let offset = (try? store.state(key))?.offset ?? 0
-        let used = Schedule.progress(
-            now: now, rotation: spec.rotation, offset: offset, startSlot: manifest.startSlot, calendar: calendar
+    /// Target returns the pixel size a job's pool is drawn at.
+    func target(_ job: PoolJob) -> CGSize { PoolPlan.target(families: job.families, metrics: metrics) }
+
+    /// Plan returns the work that takes a job's pool to goal, at most limit tasks.
+    func plan(_ job: PoolJob, goal: PoolPlan.Goal, limit: Int, freeTotal: Int, now: Date) -> [PoolPlan.Task] {
+        let key = job.spec.key
+        let manifest = try? store.manifest(key)
+        let items = manifest?.items ?? []
+        return PoolPlan.tasks(
+            items: items, goal: goal, stamp: PoolPlan.stamp(target: target(job)), shown: shown(job, manifest, now: now),
+            days: days(job.spec, now: now), room: PoolPlan.room(items: items, freeTotal: freeTotal), limit: limit
         )
-        return used * 4 >= manifest.items.count * 3
     }
 
-    /// Prepare fills one pool, reporting progress after each photo.
-    func prepare(_ spec: PoolSpec, now: Date, progress: @escaping (Int, Int) -> Void) async throws {
+    /// Shown works out what a job's widgets have shown from its pool.
+    func shown(_ job: PoolJob, _ manifest: PoolManifest?, now: Date) -> PoolPlan.Shown {
+        guard let manifest, job.spec.source.kind != .onThisDay else { return .none }
+        let offset = (try? store.state(job.spec.key))?.offset ?? 0
+        let starts = job.starts.isEmpty ? [0] : job.starts
+        return PoolPlan.lastShown(
+            count: manifest.items.count, rotation: job.spec.rotation, startSlot: manifest.startSlot,
+            offsets: starts.map { $0 + offset }, reshuffle: job.spec.order == .shuffle, now: now, calendar: calendar
+        )
+    }
+
+    /// Days returns the On This Day window, today first, or nothing for other sources.
+    func days(_ spec: PoolSpec, now: Date) -> [String] {
+        guard spec.source.kind == .onThisDay else { return [] }
+        return (0..<OnThisDay.daysAhead).compactMap {
+            calendar.date(byAdding: .day, value: $0, to: now).map { OnThisDay.dayKey($0, calendar: calendar) }
+        }
+    }
+
+    /// Work carries out tasks on a job's pool, reporting progress after each photo. It stops
+    /// early when its task is canceled and returns how many tasks it finished.
+    func work(
+        _ job: PoolJob, tasks: [PoolPlan.Task], now: Date, progress: @escaping (Int, Int) -> Void
+    ) async throws -> Int {
+        guard !tasks.isEmpty else { return 0 }
+        let spec = job.spec
         let key = spec.key
-        let target = WidgetMetrics.pixelSize(for: spec.family, screen: screen, scale: scale, isPad: isPad)
-        var history = (try? store.history(key)) ?? .empty
-        let chosen = try choose(spec, now: now, history: &history)
-        guard !chosen.isEmpty else { throw PrepareError.noPhotos }
-        let focusPoints = handPickedFocus(spec)
-        let generation = Int(now.timeIntervalSince1970)
-        let directory = store.poolDirectory(key)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let target = target(job)
+        let stamp = PoolPlan.stamp(target: target)
+        var fresh = try chooseNew(for: tasks, spec: spec, now: now)
+        let hadPhotos = (try? store.manifest(key))?.items.isEmpty == false
+        if fresh.values.allSatisfy(\.isEmpty), !tasks.contains(where: { !$0.needsNewPhoto }), !hadPhotos {
+            try saveEmpty(spec, now: now)
+            throw PrepareError.noPhotos
+        }
+        let focus = Library.focusPoints(spec, store: store)
         var places = (try? store.places()) ?? [:]
-        var items: [PoolItem] = []
-        for (number, pick) in chosen.enumerated() {
-            progress(number, chosen.count)
-            guard let source = await loadImage(pick.asset, target: target) else { continue }
-            var focus: FocusArea?
-            if spec.look.fill == .fill, spec.look.mat != .blurred {
-                if let point = focusPoints[pick.asset.localIdentifier] {
-                    focus = FocusArea(subject: CGRect(x: point.x, y: point.y, width: 0, height: 0), keep: nil)
-                } else {
-                    focus = Renderer.focusRect(in: source)
-                }
+        var done = 0
+        for task in tasks {
+            if Task.isCancelled { break }
+            progress(done, tasks.count)
+            done += 1
+            if case .drop(let file) = task {
+                try commit(task, item: nil, spec: spec, now: now)
+                store.removeImage(file, key: key)
+                continue
             }
-            let image = Renderer.render(source, target: target, look: spec.look, focus: focus)
-            guard let data = image.jpegData(compressionQuality: 0.85) else { continue }
-            let file = "g\(generation)-\(number).jpg"
-            try data.write(to: directory.appendingPathComponent(file), options: .atomic)
+            let asset: PHAsset?
+            if case .redraw(let file) = task {
+                let old = (try? store.manifest(key))?.items.first { $0.file == file }
+                asset = old.flatMap { Library.asset($0.assetID) }
+            } else {
+                asset = fresh[task.day ?? ""]?.popLast()
+            }
+            guard let asset,
+                  let source = await Library.loadImage(asset, target: target, network: true),
+                  let encoded = Library.draw(
+                      source, target: target, look: spec.look, focusPoint: focus[asset.localIdentifier]
+                  )
+            else { continue }
+            let file = try Library.write(encoded, key: key, store: store)
             var place: String?
-            if spec.look.caption.showsPlace, let location = pick.asset.location {
+            if spec.look.caption.showsPlace, let location = asset.location {
                 place = await placeName(for: location, cache: &places)
             }
-            items.append(PoolItem(
-                assetID: pick.asset.localIdentifier, file: file, date: pick.asset.creationDate,
-                place: place, dayKey: pick.dayKey
-            ))
+            let item = PoolItem(
+                assetID: asset.localIdentifier, file: file, date: asset.creationDate, place: place,
+                dayKey: task.day ?? (try? store.manifest(key))?.items.first { $0.assetID == asset.localIdentifier }?.dayKey,
+                stamp: stamp, bytes: encoded.data.count
+            )
+            try commit(task, item: item, spec: spec, now: now)
         }
-        progress(chosen.count, chosen.count)
-        guard !items.isEmpty else { throw PrepareError.noPhotos }
-        let offset = (try? store.state(key))?.offset ?? 0
-        let startSlot = Schedule.slot(at: now, rotation: spec.rotation, calendar: calendar) + offset
-        try store.saveManifest(PoolManifest(key: key, spec: spec, createdAt: now, startSlot: startSlot, items: items))
-        try store.saveHistory(history, key)
+        progress(done, tasks.count)
         if spec.look.caption.showsPlace {
             try? store.savePlaces(places)
         }
+        try trim(job, now: now)
+        return done
     }
 
-    /// Pick is one chosen photo and, for On This Day, the day it belongs to.
-    struct Pick {
-        /// Asset is the chosen photo.
-        var asset: PHAsset
-        /// DayKey is the month and day it was chosen for.
-        var dayKey: String?
-    }
-
-    /// Choose selects the photos for a pool and updates its history.
-    func choose(_ spec: PoolSpec, now: Date, history: inout History) throws -> [Pick] {
-        var rng = SystemRandomNumberGenerator()
-        if spec.source.kind == .onThisDay {
-            var picks: [Pick] = []
-            let perDay = (Selection.cap + OnThisDay.daysAhead - 1) / OnThisDay.daysAhead
-            for ahead in 0..<OnThisDay.daysAhead {
-                guard let day = calendar.date(byAdding: .day, value: ahead, to: now) else { continue }
-                let intervals = OnThisDay.intervals(for: day, yearsBack: OnThisDay.yearsBack, calendar: calendar)
-                guard !intervals.isEmpty else { continue }
-                let options = fetchOptions(spec.filter)
-                let range = NSCompoundPredicate(orPredicateWithSubpredicates: intervals.map {
-                    NSPredicate(format: "creationDate >= %@ AND creationDate < %@", $0.start as NSDate, $0.end as NSDate)
-                })
-                options.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [options.predicate, range].compactMap { $0 })
-                let assets = PHAsset.fetchAssets(with: options)
-                let result = pick(assets, spec: spec, limit: perDay, history: history, rng: &rng)
-                history = result.history
-                let key = OnThisDay.dayKey(day, calendar: calendar)
-                picks += result.assets.map { Pick(asset: $0, dayKey: key) }
-            }
-            return picks
+    /// ChooseNew picks the new photos tasks need, grouped by On This Day day, and saves the
+    /// history so later work does not pick them again.
+    private func chooseNew(for tasks: [PoolPlan.Task], spec: PoolSpec, now: Date) throws -> [String: [PHAsset]] {
+        var wanted: [String: Int] = [:]
+        for task in tasks where task.needsNewPhoto {
+            wanted[task.day ?? "", default: 0] += 1
         }
-        let assets = try fetch(spec)
-        let result = pick(assets, spec: spec, limit: Selection.cap, history: history, rng: &rng)
-        history = result.history
-        return result.assets.map { Pick(asset: $0, dayKey: nil) }
+        guard !wanted.isEmpty else { return [:] }
+        let window = Dictionary(uniqueKeysWithValues: (0..<OnThisDay.daysAhead).compactMap { ahead -> (String, Date)? in
+            guard let day = calendar.date(byAdding: .day, value: ahead, to: now) else { return nil }
+            return (OnThisDay.dayKey(day, calendar: calendar), day)
+        })
+        return try store.withLock(spec.key) {
+            var history = (try? store.history(spec.key)) ?? .empty
+            let exclude = Set(((try? store.manifest(spec.key))?.items ?? []).map(\.assetID))
+            var chosen: [String: [PHAsset]] = [:]
+            for (day, count) in wanted {
+                let date = day.isEmpty ? nil : window[day]
+                if !day.isEmpty, date == nil { continue }
+                chosen[day] = try Library.choose(
+                    spec, count: count, day: date, history: &history, exclude: exclude, store: store, calendar: calendar
+                ).reversed()
+            }
+            try store.saveHistory(history, spec.key)
+            return chosen
+        }
     }
 
-    /// Pick runs Selection over a fetch result.
-    private func pick<R: RandomNumberGenerator>(
-        _ assets: PHFetchResult<PHAsset>, spec: PoolSpec, limit: Int, history: History, rng: inout R
-    ) -> (assets: [PHAsset], history: History) {
-        let orientation = spec.source.kind == .handPicked ? .all : spec.filter.orientation
-        let result = Selection.pick(
-            count: assets.count,
-            limit: limit,
-            order: spec.order,
-            history: history,
-            id: { assets.object(at: $0).localIdentifier },
-            eligible: { position in
-                let asset = assets.object(at: position)
-                switch orientation {
-                case .all: return true
-                case .landscape: return asset.pixelWidth > asset.pixelHeight
-                case .portrait: return asset.pixelHeight > asset.pixelWidth
-                }
-            },
-            rng: &rng
-        )
-        return (result.positions.map { assets.object(at: $0) }, result.history)
-    }
-
-    /// Fetch returns the source's photos, newest first.
-    func fetch(_ spec: PoolSpec) throws -> PHFetchResult<PHAsset> {
-        switch spec.source.kind {
-        case .library, .onThisDay:
-            return PHAsset.fetchAssets(with: fetchOptions(spec.filter))
-        case .album:
-            let albums = PHAssetCollection.fetchAssetCollections(
-                withLocalIdentifiers: [spec.source.collectionID], options: nil
+    /// Commit applies one finished task to the manifest under the pool lock. A photo whose slot
+    /// changed meanwhile is added at the end if there is room, and dropped otherwise.
+    private func commit(_ task: PoolPlan.Task, item: PoolItem?, spec: PoolSpec, now: Date) throws {
+        let key = spec.key
+        var discard: [String] = []
+        try store.withLock(key) {
+            var manifest = try store.manifest(key) ?? PoolManifest(
+                key: key, spec: spec, createdAt: now,
+                startSlot: Schedule.slot(at: now, rotation: spec.rotation, calendar: calendar)
+                    + ((try? store.state(key))?.offset ?? 0),
+                items: []
             )
-            guard let album = albums.firstObject else { throw PrepareError.missingAlbum }
-            return PHAsset.fetchAssets(in: album, options: fetchOptions(spec.filter))
-        case .handPicked:
-            guard let set = try store.sets().first(where: { $0.id.uuidString == spec.source.collectionID }) else {
-                throw PrepareError.missingSet
+            switch task {
+            case .drop(let file):
+                manifest.items.removeAll { $0.file == file }
+            case .append, .redraw, .replace:
+                guard let item else { return }
+                let replacing: String? = {
+                    switch task {
+                    case .redraw(let file), .replace(let file, _): return file
+                    default: return nil
+                    }
+                }()
+                if let replacing, let index = manifest.items.firstIndex(where: { $0.file == replacing }) {
+                    let duplicate = manifest.items.enumerated().contains { $0.offset != index && $0.element.assetID == item.assetID }
+                    if duplicate {
+                        discard.append(item.file)
+                    } else {
+                        discard.append(manifest.items[index].file)
+                        manifest.items[index] = item
+                    }
+                } else if manifest.items.contains(where: { $0.assetID == item.assetID }) || manifest.items.count >= PoolPlan.cap {
+                    discard.append(item.file)
+                } else {
+                    manifest.items.append(item)
+                }
             }
-            let options = PHFetchOptions()
-            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-            return PHAsset.fetchAssets(withLocalIdentifiers: set.items.map(\.assetID), options: options)
+            try store.saveManifest(manifest)
+        }
+        discard.forEach { store.removeImage($0, key: key) }
+    }
+
+    /// SaveEmpty records that nothing matches a pool's settings, unless something already does.
+    private func saveEmpty(_ spec: PoolSpec, now: Date) throws {
+        try store.withLock(spec.key) {
+            guard try store.manifest(spec.key) == nil else { return }
+            try store.saveManifest(PoolManifest(key: spec.key, spec: spec, createdAt: now, startSlot: 0, items: []))
         }
     }
 
-    /// FetchOptions builds the image-only, newest-first fetch for a filter. Hand-picked sets skip
-    /// these filters, since the owner chose each photo.
-    func fetchOptions(_ filter: SourceFilter) -> PHFetchOptions {
-        var parts = [NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)]
-        if filter.skipScreenshots {
-            parts.append(NSPredicate(
-                format: "(mediaSubtypes & %d) == 0", PHAssetMediaSubtype.photoScreenshot.rawValue
-            ))
+    /// Trim drops photos shown longest ago until the pool fits under its byte cap.
+    func trim(_ job: PoolJob, byteCap: Int = PoolPlan.poolBytesCap, now: Date) throws {
+        let key = job.spec.key
+        var dropped: [String] = []
+        try store.withLock(key) {
+            guard var manifest = try store.manifest(key) else { return }
+            dropped = PoolPlan.dropOrder(items: manifest.items, shown: shown(job, manifest, now: now), byteCap: byteCap)
+            guard !dropped.isEmpty else { return }
+            manifest.items.removeAll { dropped.contains($0.file) }
+            try store.saveManifest(manifest)
         }
-        if !filter.includeLivePhotos {
-            parts.append(NSPredicate(format: "(mediaSubtypes & %d) == 0", PHAssetMediaSubtype.photoLive.rawValue))
-        }
-        let options = PHFetchOptions()
-        options.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: parts)
-        options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-        return options
-    }
-
-    /// HandPickedFocus returns the focus points the owner set for a hand-picked pool.
-    private func handPickedFocus(_ spec: PoolSpec) -> [String: FocusPoint] {
-        guard spec.source.kind == .handPicked,
-              let set = (try? store.sets())?.first(where: { $0.id.uuidString == spec.source.collectionID })
-        else { return [:] }
-        var points: [String: FocusPoint] = [:]
-        for item in set.items {
-            if let focus = item.focus {
-                points[item.assetID] = focus
-            }
-        }
-        return points
-    }
-
-    /// LoadImage asks Photos for the photo at a size that covers target, iCloud included.
-    private func loadImage(_ asset: PHAsset, target: CGSize) async -> CGImage? {
-        let options = PHImageRequestOptions()
-        options.deliveryMode = .highQualityFormat
-        options.isNetworkAccessAllowed = true
-        options.resizeMode = .fast
-        let image: UIImage? = await withCheckedContinuation { continuation in
-            PHImageManager.default().requestImage(
-                for: asset, targetSize: target, contentMode: .aspectFill, options: options
-            ) { image, _ in
-                continuation.resume(returning: image)
-            }
-        }
-        guard let image else {
-            Self.log.notice("photo unavailable: skipping")
-            return nil
-        }
-        return upright(image)
-    }
-
-    /// Upright returns the image's pixels with its orientation applied.
-    private func upright(_ image: UIImage) -> CGImage? {
-        if image.imageOrientation == .up, let pixels = image.cgImage { return pixels }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let size = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
-        }.cgImage
+        dropped.forEach { store.removeImage($0, key: key) }
     }
 
     /// PlaceName returns a short place name for a location, from the cache when it can.

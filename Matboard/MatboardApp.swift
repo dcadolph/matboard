@@ -9,6 +9,7 @@ struct MatboardApp: App {
     @Environment(\.scenePhase) private var phase
 
     init() {
+        Background.register()
         if ProcessInfo.processInfo.arguments.contains(RootView.resetArgument) {
             UserDefaults.standard.removeObject(forKey: RootView.seenKey)
         }
@@ -24,6 +25,8 @@ struct MatboardApp: App {
         .onChange(of: phase) { _, now in
             if now == .active {
                 model.refresh()
+            } else if now == .background {
+                Background.schedule()
             }
         }
     }

@@ -29,6 +29,12 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSPhotoLibraryUsageDescription: Matboard shows the photos you choose in your widgets. Your photos never leave your device.
         PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.dcadolph.matboard.refresh
+          - com.dcadolph.matboard.redraw
+        UIBackgroundModes:
+          - fetch
+          - processing
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         UISupportedInterfaceOrientations~ipad:

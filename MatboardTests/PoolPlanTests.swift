@@ -1,0 +1,132 @@
+import CoreGraphics
+import XCTest
+
+@testable import Matboard
+
+/// PoolPlanTests check what a pool is asked to do next.
+final class PoolPlanTests: XCTestCase {
+    /// Items returns count items drawn with stamp, each of the given size.
+    private func items(_ count: Int, stamp: String = "s", bytes: Int = 100, day: String? = nil) -> [PoolItem] {
+        (0..<count).map {
+            PoolItem(assetID: "a\($0)", file: "f\($0)", date: nil, place: nil, dayKey: day, stamp: stamp, bytes: bytes)
+        }
+    }
+
+    /// TestFirstFill checks a pool is brought up to FirstFill photos and no further.
+    func testFirstFill() {
+        let tests: [(have: Int, room: Int, want: Int)] = [
+            (0, 24, 6), // Test 0: An empty pool gets six.
+            (4, 24, 2), // Test 1: A partial pool is topped up.
+            (6, 24, 0), // Test 2: A pool with six needs nothing.
+            (0, 2, 2), // Test 3: Room limits the appends.
+        ]
+        for (testNum, test) in tests.enumerated() {
+            let got = PoolPlan.tasks(
+                items: items(test.have), goal: .firstFill, stamp: "s", shown: .none, days: [], room: test.room, limit: 99
+            )
+            XCTAssertEqual(got, Array(repeating: .append(day: nil), count: test.want), "test \(testNum)")
+        }
+    }
+
+    /// TestFull checks stale photos are drawn again, shown longest ago first, then the pool fills.
+    func testFull() {
+        var pool = items(4, stamp: "new")
+        pool[1].stamp = "old"
+        pool[3].stamp = "old"
+        let shown = PoolPlan.Shown(last: [1: 9, 3: 2], current: [1])
+        let got = PoolPlan.tasks(items: pool, goal: .full, stamp: "new", shown: shown, days: [], room: 99, limit: 99)
+        XCTAssertEqual(Array(got.prefix(2)), [.redraw(file: "f3"), .redraw(file: "f1")])
+        XCTAssertEqual(got.count, 2 + PoolPlan.cap - 4)
+        let limited = PoolPlan.tasks(items: pool, goal: .full, stamp: "new", shown: shown, days: [], room: 99, limit: 3)
+        XCTAssertEqual(limited, [.redraw(file: "f3"), .redraw(file: "f1"), .append(day: nil)])
+    }
+
+    /// TestRoll checks shown photos are replaced oldest first, never the one on screen.
+    func testRoll() {
+        let shown = PoolPlan.Shown(last: [0: 5, 1: 3, 2: 7], current: [2])
+        let got = PoolPlan.tasks(items: items(4), goal: .roll, stamp: "s", shown: shown, days: [], room: 0, limit: 99)
+        XCTAssertEqual(got, [.replace(file: "f1", day: nil), .replace(file: "f0", day: nil)])
+    }
+
+    /// TestDaily checks On This Day fills today first, then the window, then drops past days.
+    func testDaily() {
+        let days = ["12-18", "12-19"]
+        let perDay = PoolPlan.cap / days.count
+        let pool = items(2, day: "12-17") + items(1, stamp: "old", day: "12-18").map {
+            var item = $0
+            item.file = "t0"
+            return item
+        }
+        let first = PoolPlan.tasks(items: pool, goal: .firstFill, stamp: "s", shown: .none, days: days, room: 99, limit: 99)
+        XCTAssertEqual(first, Array(repeating: .append(day: "12-18"), count: perDay - 1))
+        let full = PoolPlan.tasks(items: pool, goal: .full, stamp: "s", shown: .none, days: days, room: 99, limit: 99)
+        XCTAssertEqual(full.first, .redraw(file: "t0"))
+        XCTAssertEqual(full.filter { $0 == .append(day: "12-19") }.count, perDay)
+        XCTAssertEqual(Array(full.suffix(2)), [.drop(file: "f0"), .drop(file: "f1")])
+        XCTAssertEqual(PoolPlan.tasks(items: pool, goal: .roll, stamp: "s", shown: .none, days: days, room: 99, limit: 99), [])
+    }
+
+    /// TestLastShown checks which positions have come up and which is on screen.
+    func testLastShown() {
+        let calendar = Calendar(identifier: .gregorian)
+        let rotation = Rotation.interval(minutes: 60)
+        let now = Date(timeIntervalSince1970: 3600 * 1000 + 10)
+        let slot = Schedule.slot(at: now, rotation: rotation, calendar: calendar)
+        let tests: [(offsets: [Int], wantLast: [Int: Int], wantCurrent: Set<Int>)] = [
+            ([0], [0: 0, 1: 1, 2: 2, 3: 3], [3]), // Test 0: Four slots into a pool of five.
+            ([0, 1], [0: 0, 1: 1, 2: 2, 3: 3, 4: 4], [3, 4]), // Test 1: Two widgets a step apart.
+            ([-10], [:], []), // Test 2: A start not reached yet.
+        ]
+        for (testNum, test) in tests.enumerated() {
+            let got = PoolPlan.lastShown(
+                count: 5, rotation: rotation, startSlot: slot - 3, offsets: test.offsets, reshuffle: false, now: now,
+                calendar: calendar
+            )
+            XCTAssertEqual(got.last, test.wantLast, "test \(testNum)")
+            XCTAssertEqual(got.current, test.wantCurrent, "test \(testNum)")
+        }
+    }
+
+    /// TestDropOrder checks a pool over its cap drops photos shown longest ago and keeps one.
+    func testDropOrder() {
+        let shown = PoolPlan.Shown(last: [0: 4, 1: 1, 2: 6], current: [2])
+        XCTAssertEqual(PoolPlan.dropOrder(items: items(3), shown: shown, byteCap: 150), ["f1", "f0"])
+        XCTAssertEqual(PoolPlan.dropOrder(items: items(3), shown: shown, byteCap: 0), ["f1", "f0"])
+        XCTAssertEqual(PoolPlan.dropOrder(items: items(3), shown: shown, byteCap: 300), [])
+    }
+
+    /// TestRoom checks how many photos fit under the byte caps.
+    func testRoom() {
+        XCTAssertEqual(PoolPlan.room(items: [], freeTotal: PoolPlan.totalBytesCap), PoolPlan.cap)
+        XCTAssertEqual(PoolPlan.room(items: items(2, bytes: 1_000_000), freeTotal: PoolPlan.totalBytesCap), 4)
+        XCTAssertEqual(PoolPlan.room(items: items(2, bytes: 1_000_000), freeTotal: 1_500_000), 1)
+        XCTAssertEqual(PoolPlan.room(items: items(6, bytes: 1_000_000), freeTotal: PoolPlan.totalBytesCap), 0)
+    }
+
+    /// TestStampAndTarget checks stamps name the drawing and pools take their largest widget's size.
+    func testStampAndTarget() {
+        let metrics = DeviceMetrics(width: 402, height: 874, scale: 3, isPad: false)
+        let small = metrics.pixelSize(for: .small)
+        let large = metrics.pixelSize(for: .large)
+        XCTAssertEqual(PoolPlan.target(families: [.small, .large], metrics: metrics), large)
+        XCTAssertEqual(PoolPlan.target(families: [.small], metrics: metrics), small)
+        XCTAssertNotEqual(PoolPlan.stamp(target: small), PoolPlan.stamp(target: large))
+        XCTAssertNotEqual(PoolPlan.stamp(target: small), PoolPlan.stamp(target: small, quick: true))
+    }
+
+    /// TestJobs checks widgets of one shape and look share a pool.
+    @MainActor
+    func testJobs() {
+        func spec(_ family: Family) -> PoolSpec {
+            PoolSpec(
+                source: Source(kind: .library, collectionID: ""),
+                filter: SourceFilter(includeLivePhotos: true, skipScreenshots: true, orientation: .all),
+                order: .shuffle, rotation: .interval(minutes: 60), look: .standard, shape: family.shape
+            )
+        }
+        let jobs = Refill.jobs([(.small, spec(.small), 3), (.large, spec(.large), 9), (.medium, spec(.medium), 1)])
+        XCTAssertEqual(jobs.count, 2)
+        XCTAssertEqual(jobs[spec(.small).key]?.families, [.small, .large])
+        XCTAssertEqual(jobs[spec(.small).key]?.starts, [3, 9])
+    }
+}

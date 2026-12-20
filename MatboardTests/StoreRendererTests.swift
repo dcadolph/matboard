@@ -40,24 +40,55 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(try store.state("k").offset, 2)
     }
 
-    /// TestManifestPrunes checks saving a manifest removes images it no longer lists.
-    func testManifestPrunes() throws {
+    /// TestSweep checks leftover images go once they are old, and listed images stay.
+    func testSweep() throws {
         let store = try makeStore()
         let directory = store.poolDirectory("k")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        for name in ["g1-0.jpg", "g2-0.jpg"] {
+        for name in ["a.heic", "b.heic"] {
             try Data([1]).write(to: directory.appendingPathComponent(name))
         }
         let spec = PoolSpec(
             source: Source(kind: .library, collectionID: ""),
             filter: SourceFilter(includeLivePhotos: true, skipScreenshots: true, orientation: .all),
-            order: .shuffle, rotation: .manual, look: .standard, family: .small
+            order: .shuffle, rotation: .manual, look: .standard, shape: .square
         )
-        let item = PoolItem(assetID: "a", file: "g2-0.jpg", date: Date(timeIntervalSince1970: 0), place: nil, dayKey: nil)
+        let item = PoolItem(
+            assetID: "a", file: "b.heic", date: Date(timeIntervalSince1970: 0), place: nil, dayKey: nil, stamp: "s",
+            bytes: 1
+        )
         try store.saveManifest(PoolManifest(key: "k", spec: spec, createdAt: Date(), startSlot: 0, items: [item]))
+        store.sweep("k", olderThan: 3600, now: Date())
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path).count, 3)
+        store.sweep("k", olderThan: 3600, now: Date().addingTimeInterval(7200))
         let names = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
-        XCTAssertEqual(names, ["g2-0.jpg", "manifest.json"])
+        XCTAssertEqual(names, ["b.heic", "manifest.json"])
         XCTAssertEqual(try store.manifest("k")?.items, [item])
+        XCTAssertEqual(store.manifests().keys.sorted(), ["k"])
+    }
+
+    /// TestLock checks the pool lock runs its body, returns its value, and can be taken again.
+    func testLock() throws {
+        let store = try makeStore()
+        XCTAssertEqual(try store.withLock("k") { 7 }, 7)
+        XCTAssertEqual(try store.withLock("k") { 8 }, 8)
+    }
+
+    /// TestHEIC checks prepared photos are written as HEIC at their exact size.
+    func testHEIC() throws {
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 30), format: {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            return format
+        }()).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+        }
+        let encoded = try XCTUnwrap(ImageFile.encode(try XCTUnwrap(image.cgImage)))
+        XCTAssertEqual(encoded.fileExtension, "heic")
+        let decoded = try XCTUnwrap(UIImage(data: encoded.data))
+        XCTAssertEqual(decoded.size.width * decoded.scale, 40)
+        XCTAssertEqual(decoded.size.height * decoded.scale, 30)
     }
 
     /// TestRemovePools checks only pools in use survive.

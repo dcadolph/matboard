@@ -3,9 +3,6 @@ import Foundation
 /// Selection picks which photos go into a pool. Candidates are positions 0 through count-1 of
 /// a source sorted newest first, so the same code serves any PhotoKit fetch and the tests.
 enum Selection {
-    /// Cap is the most photos a pool holds.
-    static let cap = 96
-
     /// Pick returns up to limit positions in display order and the history to save.
     ///
     /// Shuffle takes photos not yet shown, in random order, and starts a new pass once every

@@ -14,6 +14,17 @@ enum Links {
         case setup
         /// Photo is one photo of one pool.
         case photo(poolKey: String, assetID: String)
+        /// Prepare opens the app and prepares one pool first.
+        case prepare(poolKey: String)
+    }
+
+    /// Prepare returns the link that opens the app and prepares a pool first.
+    static func prepare(poolKey: String) -> URL {
+        var parts = URLComponents()
+        parts.scheme = scheme
+        parts.host = "prepare"
+        parts.queryItems = [URLQueryItem(name: "pool", value: poolKey)]
+        return parts.url ?? setup
     }
 
     /// Photo returns the link that opens one photo full screen.
@@ -38,6 +49,9 @@ enum Links {
                 let asset = items.first(where: { $0.name == "asset" })?.value
             else { return .setup }
             return .photo(poolKey: pool, assetID: asset)
+        case "prepare":
+            guard let pool = parts.queryItems?.first(where: { $0.name == "pool" })?.value else { return .setup }
+            return .prepare(poolKey: pool)
         default:
             return .setup
         }

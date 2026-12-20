@@ -304,7 +304,7 @@ final class SpecAndLinkTests: XCTestCase {
         return PoolSpec(
             source: Source(kind: .library, collectionID: ""),
             filter: SourceFilter(includeLivePhotos: true, skipScreenshots: true, orientation: .all),
-            order: .shuffle, rotation: .interval(minutes: 60), look: look, family: family
+            order: .shuffle, rotation: .interval(minutes: 60), look: look, shape: family.shape
         )
     }
 
@@ -316,6 +316,8 @@ final class SpecAndLinkTests: XCTestCase {
         XCTAssertEqual(spec(caption: .both).key, spec(caption: .place).key)
         XCTAssertNotEqual(spec(caption: .place).key, spec().key)
         XCTAssertNotEqual(spec(family: .medium).key, spec().key)
+        XCTAssertEqual(spec(family: .large).key, spec().key)
+        XCTAssertEqual(spec(family: .extraLarge).key, spec(family: .medium).key)
     }
 
     /// TestLinks checks photo links survive identifiers with slashes.
@@ -323,6 +325,7 @@ final class SpecAndLinkTests: XCTestCase {
         let url = Links.photo(poolKey: "abc123", assetID: "9F2C-11/L0/001")
         XCTAssertEqual(Links.parse(url), .photo(poolKey: "abc123", assetID: "9F2C-11/L0/001"))
         XCTAssertEqual(Links.parse(Links.setup), .setup)
+        XCTAssertEqual(Links.parse(Links.prepare(poolKey: "abc123")), .prepare(poolKey: "abc123"))
         XCTAssertNil(Links.parse(URL(string: "https://example.com")!))
     }
 
@@ -381,7 +384,7 @@ final class CurrentPhotoTests: XCTestCase {
     /// TestMatchesWidgetTimeline checks the app's current photo is the widget's first entry.
     func testMatchesWidgetTimeline() {
         let calendar = chicago()
-        let items = (0..<7).map { PoolItem(assetID: "a\($0)", file: "f\($0).jpg", date: nil, place: nil, dayKey: nil) }
+        let items = (0..<7).map { PoolItem(assetID: "a\($0)", file: "f\($0).jpg", date: nil, place: nil, dayKey: nil, stamp: "", bytes: 0) }
         let tests: [(order: PhotoOrder, offset: Int, at: Date)] = [
             (.shuffle, 0, date(2026, 12, 18, 9, 5)), // Test 0: Shuffle, no offset.
             (.shuffle, 4_321, date(2026, 12, 18, 23, 59)), // Test 1: Shuffle with a hidden start.
@@ -391,7 +394,7 @@ final class CurrentPhotoTests: XCTestCase {
             let spec = PoolSpec(
                 source: Source(kind: .library, collectionID: ""),
                 filter: SourceFilter(includeLivePhotos: true, skipScreenshots: true, orientation: .all),
-                order: test.order, rotation: .interval(minutes: 60), look: .standard, family: .small
+                order: test.order, rotation: .interval(minutes: 60), look: .standard, shape: .square
             )
             let manifest = PoolManifest(key: spec.key, spec: spec, createdAt: test.at, startSlot: 11, items: items)
             let got = CurrentPhoto.item(manifest, spec: spec, offset: test.offset, now: test.at, calendar: calendar)
@@ -408,15 +411,15 @@ final class CurrentPhotoTests: XCTestCase {
         let calendar = chicago()
         let at = date(2026, 12, 18, 10)
         let items = [
-            PoolItem(assetID: "old", file: "a.jpg", date: nil, place: nil, dayKey: "12-17"),
-            PoolItem(assetID: "today", file: "b.jpg", date: nil, place: nil, dayKey: "12-18"),
+            PoolItem(assetID: "old", file: "a.jpg", date: nil, place: nil, dayKey: "12-17", stamp: "", bytes: 0),
+            PoolItem(assetID: "today", file: "b.jpg", date: nil, place: nil, dayKey: "12-18", stamp: "", bytes: 0),
         ]
         let manifest = PoolManifest(
             key: "k",
             spec: PoolSpec(
                 source: Source(kind: .onThisDay, collectionID: ""),
                 filter: SourceFilter(includeLivePhotos: true, skipScreenshots: true, orientation: .all),
-                order: .newestFirst, rotation: .daily(hour: 7, minute: 0), look: .standard, family: .small
+                order: .newestFirst, rotation: .daily(hour: 7, minute: 0), look: .standard, shape: .square
             ),
             createdAt: at, startSlot: 0, items: items
         )

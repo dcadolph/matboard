@@ -128,7 +128,10 @@ struct WidgetsTab: View {
     private var widgetSection: some View {
         Section {
             ForEach(model.widgets) { row in
-                WidgetRowView(row: row, status: model.statusText(for: row), addPhotos: { presentLimitedLibraryPicker() })
+                WidgetRowView(
+                    row: row, status: model.statusText(for: row), detail: model.detailText(for: row),
+                    addPhotos: { presentLimitedLibraryPicker() }
+                )
                     .contentShape(Rectangle())
                     .onTapGesture { selected = row }
                     .accessibilityAddTraits(.isButton)
@@ -136,7 +139,9 @@ struct WidgetsTab: View {
         } header: {
             Text("Your widgets")
         } footer: {
-            Text("Matboard gets new photos ready each time you open it.")
+            if let usage = model.usageText {
+                Text(usage)
+            }
         }
     }
 
@@ -153,6 +158,8 @@ struct WidgetRowView: View {
     var row: WidgetRow
     /// Status is the row's status, with progress while preparing.
     var status: String
+    /// Detail is the quieter second line while a ready widget keeps filling.
+    var detail: String?
     /// AddPhotos opens the picker that shares more photos with Matboard.
     var addPhotos: () -> Void
 
@@ -167,6 +174,11 @@ struct WidgetRowView: View {
                 Text(status)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if let detail {
+                    Text(detail)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
                 if status == AppModel.noMatch {
                     Text("Touch and hold the widget and tap Edit Widget to change its photos.")
                         .font(.caption)

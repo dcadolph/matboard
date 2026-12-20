@@ -382,7 +382,7 @@ struct PhotoWidgetIntent: WidgetConfigurationIntent {
             order: order,
             rotation: rotation.rotation(dailyTime: dailyTime, calendar: calendar),
             look: look,
-            family: family
+            shape: family.shape
         )
         return .ready(spec)
     }

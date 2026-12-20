@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 
@@ -102,12 +103,26 @@ enum Rotation: Codable, Hashable, Sendable {
     case manual
 }
 
-/// Family is the widget size a pool is prepared for.
+/// Family is a widget size.
 enum Family: String, Codable, CaseIterable, Sendable {
     case small
     case medium
     case large
     case extraLarge
+
+    /// Shape is the pool shape widgets of this size share.
+    var shape: Shape {
+        switch self {
+        case .small, .large: return .square
+        case .medium, .extraLarge: return .wide
+        }
+    }
+}
+
+/// Shape groups widget sizes whose photos can be drawn from one pool.
+enum Shape: String, Codable, CaseIterable, Sendable {
+    case square
+    case wide
 }
 
 /// PoolSpec is everything that decides which photos a pool holds and how they are prepared.
@@ -122,16 +137,16 @@ struct PoolSpec: Codable, Hashable, Sendable {
     var rotation: Rotation
     /// Look is how each photo is drawn.
     var look: Look
-    /// Family is the widget size.
-    var family: Family
+    /// Shape is the shape of the widgets the pool serves.
+    var shape: Shape
 
-    /// Key names the pool on disk. Two widgets with the same spec share one pool. The caption
-    /// only matters to preparation through whether places are needed, so date-only and no
-    /// caption share a key.
-    /// RenderVersion changes whenever preparing draws photos differently, so every pool is
-    /// prepared again with the new drawing.
+    /// RenderVersion changes whenever preparing draws photos differently. Photos drawn by an
+    /// older version keep showing and are drawn again in place, so a pool never empties.
     static let renderVersion = 2
 
+    /// Key names the pool on disk. Widgets with the same spec share one pool, whatever their
+    /// size within a shape. The caption only matters to preparation through whether places are
+    /// needed, so date-only and no caption share a key.
     var key: String {
         var copy = self
         copy.look.caption = look.caption.showsPlace ? .place : .off
@@ -139,8 +154,7 @@ struct PoolSpec: Codable, Hashable, Sendable {
         encoder.outputFormatting = [.sortedKeys]
         // Encoding plain value types cannot fail, so an empty fallback is never used.
         let data = (try? encoder.encode(copy)) ?? Data()
-        let digest = SHA256.hash(data: data + Data("render-\(Self.renderVersion)".utf8))
-        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        return SHA256.hash(data: data).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -202,6 +216,10 @@ struct PoolItem: Codable, Hashable, Sendable {
     var place: String?
     /// DayKey is the month and day the item belongs to, for On This Day pools.
     var dayKey: String?
+    /// Stamp records how the image was drawn, so out-of-date images are drawn again.
+    var stamp: String
+    /// Bytes is the image file's size.
+    var bytes: Int
 }
 
 /// PoolManifest lists a pool's prepared photos.
@@ -210,7 +228,7 @@ struct PoolManifest: Codable, Sendable {
     var key: String
     /// Spec is the spec the pool was prepared from.
     var spec: PoolSpec
-    /// CreatedAt is when the pool was prepared.
+    /// CreatedAt is when the pool was first prepared.
     var createdAt: Date
     /// StartSlot is the rotation slot, plus offset, that shows the first item.
     var startSlot: Int
@@ -241,4 +259,24 @@ struct AccessState: Codable, Equatable, Sendable {
     var granted: Bool
     /// Limited is true when the owner shared only some photos.
     var limited: Bool
+}
+
+/// DeviceMetrics is the screen the app last ran on, so the widget and background work size
+/// photos the same way the app does.
+struct DeviceMetrics: Codable, Equatable, Sendable {
+    /// Width is the screen width in points.
+    var width: Double
+    /// Height is the screen height in points.
+    var height: Double
+    /// Scale is the screen's pixels per point.
+    var scale: Double
+    /// IsPad selects iPad widget sizes.
+    var isPad: Bool
+
+    /// PixelSize returns the size to prepare photos at for family.
+    func pixelSize(for family: Family) -> CGSize {
+        WidgetMetrics.pixelSize(
+            for: family, screen: CGSize(width: width, height: height), scale: scale, isPad: isPad
+        )
+    }
 }

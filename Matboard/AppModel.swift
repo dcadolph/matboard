@@ -19,21 +19,14 @@ struct WidgetRow: Identifiable, Equatable {
     var start: Int
     /// Status is the widget's state in words when it is not preparing.
     var status: String
+    /// Photos counts the photos prepared for the widget.
+    var photos: Int
     /// PhotoPath is the prepared photo the widget shows now, when there is one.
     var photoPath: String?
     /// Warning says plainly when the source needs more than the access granted.
     var warning: String?
 }
 
-/// Busy describes preparation in progress.
-struct Busy: Equatable {
-    /// Key names the pool being prepared.
-    var key: String
-    /// Done counts photos finished.
-    var done: Int
-    /// Total counts photos chosen.
-    var total: Int
-}
 
 /// ViewerTarget is the photo the full-screen viewer opens on.
 struct ViewerTarget: Identifiable, Equatable {
@@ -57,7 +50,9 @@ final class AppModel: ObservableObject {
     /// Presets lists the named looks.
     @Published var presets: [Preset] = []
     /// Busy describes preparation in progress, or nil when idle.
-    @Published var busy: Busy?
+    @Published var busy: Refill.Report?
+    /// UsedBytes is the disk space Matboard uses, once measured.
+    @Published var usedBytes: Int?
     /// Viewer is the photo open full screen.
     @Published var viewer: ViewerTarget?
     /// Problem is the last error worth showing.
@@ -74,6 +69,8 @@ final class AppModel: ObservableObject {
     private var running: Task<Void, Never>?
     /// Rerun is set when a refresh is asked for while one runs.
     private var rerun = false
+    /// Priority names the pool a widget's tap asked to prepare first.
+    private var priority: String?
 
     /// Granted reports whether the app can read any photos.
     var granted: Bool { status == .authorized || status == .limited }
@@ -105,6 +102,9 @@ final class AppModel: ObservableObject {
         switch Links.parse(url) {
         case .photo(let poolKey, let assetID):
             viewer = ViewerTarget(poolKey: poolKey, assetID: assetID)
+        case .prepare(let poolKey):
+            priority = poolKey
+            refresh()
         case .setup:
             if status == .notDetermined { requestAccess() }
         case nil:
@@ -118,20 +118,41 @@ final class AppModel: ObservableObject {
         await running?.value
     }
 
-    /// StatusText is a row's status, with preparation progress while its pool is being prepared.
+    /// StatusText is a row's status. A widget with fewer than FirstFill photos shows its
+    /// progress toward them; after that it reads Ready.
     func statusText(for row: WidgetRow) -> String {
-        guard let busy, busy.key == row.poolKey else { return row.status }
-        return busy.total > 0 ? "Getting photos ready, \(busy.done) of \(busy.total)" : "Getting photos ready"
+        guard let busy, busy.key == row.poolKey, row.photos < PoolPlan.firstFill else { return row.status }
+        return "Getting photos ready, \(row.photos) of \(PoolPlan.firstFill)"
     }
 
-    /// Refresh lists the widgets and prepares any pool that needs it. Force prepares them all.
-    func refresh(force: Bool = false) {
+    /// DetailText is the quieter second line while a ready widget's pool keeps filling.
+    func detailText(for row: WidgetRow) -> String? {
+        guard let busy, busy.key == row.poolKey, row.photos >= PoolPlan.firstFill else { return nil }
+        switch busy.goal {
+        case .firstFill, .full:
+            return "Adding more photos, \(row.photos) of \(PoolPlan.cap)"
+        case .roll:
+            return "Bringing in new photos"
+        }
+    }
+
+    /// UsageText is the disk line at the bottom of the Widgets tab.
+    var usageText: String? {
+        guard let usedBytes else { return nil }
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        formatter.allowedUnits = [.useKB, .useMB]
+        return "Matboard is using \(formatter.string(fromByteCount: Int64(usedBytes)))."
+    }
+
+    /// Refresh lists the widgets and prepares any pool that needs it.
+    func refresh() {
         guard running == nil else {
             rerun = true
             return
         }
         running = Task {
-            await run(force: force)
+            await run()
             running = nil
             if rerun {
                 rerun = false
@@ -141,8 +162,10 @@ final class AppModel: ObservableObject {
     }
 
     /// Run does one refresh pass.
-    private func run(force: Bool) async {
+    private func run() async {
         status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let metrics = deviceMetrics()
+        try? store.saveDeviceMetrics(metrics)
         try? store.saveAccess(AccessState(granted: granted, limited: status == .limited))
         let configurations: [WidgetInfo]
         do {
@@ -163,7 +186,7 @@ final class AppModel: ObservableObject {
             saveAlbums()
         }
         let calendar = Calendar.current
-        var specs: [String: PoolSpec] = [:]
+        var resolved: [(family: Family, spec: PoolSpec, start: Int)] = []
         var rows: [WidgetRow] = []
         for info in mine {
             let family = Family(info.family)
@@ -172,57 +195,67 @@ final class AppModel: ObservableObject {
             case .incomplete(let text):
                 rows.append(WidgetRow(
                     id: "\(rows.count)-incomplete", family: family, source: source(for: intent),
-                    poolKey: nil, start: 0, status: text, photoPath: nil, warning: nil
+                    poolKey: nil, start: 0, status: text, photos: 0, photoPath: nil, warning: nil
                 ))
             case .ready(let spec):
-                specs[spec.key] = spec
                 let start = intent.start ?? 0
+                resolved.append((family, spec, start))
                 rows.append(WidgetRow(
                     id: "\(rows.count)-\(spec.key)", family: family, source: source(for: intent),
-                    poolKey: spec.key, start: start, status: roundStatus(for: spec) ?? status(for: spec.key),
+                    poolKey: spec.key, start: start, status: status(for: spec.key), photos: photoCount(spec.key),
                     photoPath: photoPath(for: spec, start: start), warning: warning(for: spec)
                 ))
             }
         }
         widgets = rows
+        usedBytes = store.bytes()
         guard granted else {
             WidgetCenter.shared.reloadAllTimelines()
             return
         }
-        let preparer = makePreparer(calendar: calendar)
-        for (key, spec) in specs.sorted(by: { $0.key < $1.key }) {
-            let now = Date()
-            guard force || preparer.needsRefill(spec, now: now) else { continue }
-            busy = Busy(key: key, done: 0, total: 0)
-            do {
-                try await preparer.prepare(spec, now: now) { done, total in
-                    Task { @MainActor in self.busy = Busy(key: key, done: done, total: total) }
-                }
-            } catch {
-                log.error("prepare failed: \(String(describing: error), privacy: .public)")
-            }
-            widgets = widgets.map { row in
-                guard row.poolKey == key else { return row }
-                var updated = row
-                updated.status = self.status(for: key)
-                updated.photoPath = self.photoPath(for: spec, start: row.start)
-                return updated
-            }
-            WidgetCenter.shared.reloadTimelines(ofKind: WidgetKinds.photo)
+        let jobs = Refill.jobs(resolved)
+        let preparer = Preparer(store: store, calendar: calendar, metrics: metrics)
+        let first = priority
+        priority = nil
+        _ = await Refill.shared.exclusive {
+            await Refill.shared.pass(
+                jobs, preparer: preparer, priority: first, budget: nil,
+                report: { self.busy = $0 },
+                poolChanged: { self.poolChanged($0, jobs: jobs) }
+            )
         }
         busy = nil
-        store.removePools(except: Set(specs.keys))
+        usedBytes = store.bytes()
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    /// MakePreparer builds a preparer sized for this device's screen.
-    private func makePreparer(calendar: Calendar) -> Preparer {
-        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-        let screen = scene?.screen.bounds.size ?? CGSize(width: 393, height: 852)
-        let scale = scene?.screen.scale ?? 3
-        let isPad = scene?.traitCollection.userInterfaceIdiom == .pad
-        return Preparer(store: store, calendar: calendar, screen: screen, scale: scale, isPad: isPad)
+    /// PoolChanged updates the rows that read a pool after work on it.
+    private func poolChanged(_ key: String, jobs: [String: PoolJob]) {
+        guard let spec = jobs[key]?.spec else { return }
+        widgets = widgets.map { row in
+            guard row.poolKey == key else { return row }
+            var updated = row
+            updated.status = status(for: key)
+            updated.photos = photoCount(key)
+            updated.photoPath = photoPath(for: spec, start: row.start)
+            return updated
+        }
+        usedBytes = store.bytes()
     }
+
+    /// DeviceMetrics reads this device's screen, which sizes prepared photos.
+    private func deviceMetrics() -> DeviceMetrics {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        guard let scene else { return store.deviceMetrics() ?? Background.fallbackMetrics }
+        let size = scene.screen.bounds.size
+        return DeviceMetrics(
+            width: size.width, height: size.height, scale: scene.screen.scale,
+            isPad: scene.traitCollection.userInterfaceIdiom == .pad
+        )
+    }
+
+    /// PhotoCount returns how many photos a pool holds.
+    private func photoCount(_ key: String) -> Int { (try? store.manifest(key))?.items.count ?? 0 }
 
     /// SaveAlbums lists user and system albums for the widget editor.
     private func saveAlbums() {
@@ -284,17 +317,6 @@ final class AppModel: ObservableObject {
         return manifest.items.isEmpty ? Self.noMatch : "Ready"
     }
 
-    /// RoundStatus asks the owner to open Matboard once a pool has shown every photo. The widget
-    /// itself keeps reshuffling the same photos and never shows this.
-    private func roundStatus(for spec: PoolSpec) -> String? {
-        guard let manifest = try? store.manifest(spec.key), !manifest.items.isEmpty else { return nil }
-        let offset = (try? store.state(spec.key))?.offset ?? 0
-        let used = Schedule.progress(
-            now: Date(), rotation: spec.rotation, offset: offset, startSlot: manifest.startSlot, calendar: .current
-        )
-        return used >= manifest.items.count ? "Open Matboard to bring in new photos" : nil
-    }
-
     /// Warning explains when limited access shrinks a source.
     private func warning(for spec: PoolSpec) -> String? {
         guard status == .limited, spec.source.kind != .handPicked else { return nil }
@@ -308,23 +330,45 @@ final class AppModel: ObservableObject {
         } else {
             sets.append(set)
         }
-        persistSets()
+        persistSets(changed: set.id)
     }
 
     /// DeleteSet removes a set.
     func deleteSet(_ set: PhotoSet) {
         sets.removeAll { $0.id == set.id }
-        persistSets()
+        persistSets(changed: nil)
     }
 
-    /// PersistSets writes the sets and prepares their widgets again.
-    private func persistSets() {
+    /// PersistSets writes the sets. A changed set's pools drop photos no longer in it, and the
+    /// refresh that follows fills them again.
+    private func persistSets(changed: UUID?) {
         do {
             try store.saveSets(sets)
         } catch {
             problem = "The set could not be saved."
         }
-        refresh(force: true)
+        if let changed, let set = sets.first(where: { $0.id == changed }) {
+            pruneSetPools(set)
+        }
+        refresh()
+    }
+
+    /// PruneSetPools removes photos taken out of a set from every pool built on it, keeping at
+    /// least the photos still in the set.
+    private func pruneSetPools(_ set: PhotoSet) {
+        let members = Set(set.items.map(\.assetID))
+        for (key, manifest) in store.manifests() where manifest.spec.source.kind == .handPicked
+            && manifest.spec.source.collectionID == set.id.uuidString {
+            var removed: [String] = []
+            try? store.withLock(key) {
+                guard var current = try store.manifest(key) else { return }
+                removed = current.items.filter { !members.contains($0.assetID) }.map(\.file)
+                guard !removed.isEmpty else { return }
+                current.items.removeAll { removed.contains($0.file) }
+                try store.saveManifest(current)
+            }
+            removed.forEach { store.removeImage($0, key: key) }
+        }
     }
 
     /// SavePreset adds or replaces a preset.
