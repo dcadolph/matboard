@@ -1,64 +1,78 @@
 import Photos
-import PhotosUI
 import SwiftUI
 import UIKit
 
-/// HomeView is the app's main screen: photo access, the widgets, sets, and presets.
+/// HomeView is the app's main screen: a tab each for widgets, sets, and presets.
 struct HomeView: View {
+    /// Cards asks the root to show the first-run cards.
+    var showCards: (CardsRequest) -> Void
+
+    var body: some View {
+        TabView {
+            WidgetsTab(showCards: showCards)
+                .tabItem { Label("Widgets", systemImage: "square.grid.2x2") }
+            SetsTab()
+                .tabItem { Label("Sets", systemImage: "photo.stack") }
+            PresetsTab()
+                .tabItem { Label("Presets", systemImage: "slider.horizontal.3") }
+        }
+    }
+}
+
+/// WidgetsTab lists the widgets on the Home Screen, or shows how to add one.
+struct WidgetsTab: View {
     @EnvironmentObject private var model: AppModel
-    /// Editing is the set open in the editor.
-    @State private var editingSet: PhotoSet?
-    /// EditingPreset is the preset open in the editor.
-    @State private var editingPreset: Preset?
+    /// ShowCards asks the root to show the first-run cards.
+    var showCards: (CardsRequest) -> Void
+    /// Selected is the widget whose detail sheet is open.
+    @State private var selected: WidgetRow?
+    /// ShowingWatchNote opens the note about Apple Watch and the Lock Screen.
+    @State private var showingWatchNote = false
 
     var body: some View {
         NavigationStack {
             List {
                 accessSection
-                widgetSection
-                setSection
-                presetSection
-            }
-            .navigationTitle("Matboard")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        model.refresh(force: true)
-                    } label: {
-                        Label("Refresh photos", systemImage: "arrow.clockwise")
-                    }
-                    .disabled(model.busy != nil || !model.granted)
+                if model.widgets.isEmpty {
+                    emptySection
+                } else {
+                    widgetSection
                 }
             }
-            .sheet(item: $editingSet) { set in
-                SetEditorView(set: set)
+            .navigationTitle("Widgets")
+            .refreshable { await model.refreshAndWait() }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { helpMenu }
+            }
+            .sheet(item: $selected) { row in
+                WidgetDetailView(row: row)
                     .environmentObject(model)
             }
-            .sheet(item: $editingPreset) { preset in
-                PresetEditorView(preset: preset)
-                    .environmentObject(model)
-            }
-            .fullScreenCover(item: $model.viewer) { target in
-                ViewerView(target: target)
-                    .environmentObject(model)
+            .alert("Apple Watch and Lock Screen", isPresented: $showingWatchNote) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Matboard widgets are for the Home Screen and StandBy for now. On Apple Watch, the Photos watch face can show an album.")
             }
         }
     }
 
-    /// AccessSection explains photo access when it is missing or limited.
+    /// HelpMenu offers the cards again and the note about other places widgets can go.
+    private var helpMenu: some View {
+        Menu {
+            Button("How Matboard works") { showCards(.all) }
+            Button("Adding a widget") { showCards(.addWidgetOnly) }
+            Button("Apple Watch and Lock Screen") { showingWatchNote = true }
+        } label: {
+            Label("Help", systemImage: "questionmark.circle")
+        }
+    }
+
+    /// AccessSection asks for photo access while it is missing.
     @ViewBuilder
     private var accessSection: some View {
         switch model.status {
-        case .authorized:
+        case .authorized, .limited:
             EmptyView()
-        case .limited:
-            Section {
-                Text("Matboard sees only the photos you shared with it. Hand-picked sets work fully. Albums, On This Day, and the whole library need full access.")
-                Button("Share more photos") { presentLimitedPicker() }
-                Button("Allow full access in Settings") { openSettings() }
-            } header: {
-                Text("Photo access")
-            }
         case .notDetermined:
             Section {
                 Text("Matboard needs your photos to fill your widgets. They stay on this device.")
@@ -76,117 +90,40 @@ struct HomeView: View {
         }
     }
 
-    /// WidgetSection lists the widgets on the Home Screen and preparation progress.
+    /// EmptySection shows how to add a first widget.
+    private var emptySection: some View {
+        Section {
+            VStack(spacing: 14) {
+                AddWidgetAnimation()
+                    .frame(height: 260)
+                Text(AddWidgetSteps.short)
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                Button("Show me again") { showCards(.fromAddWidget) }
+                    .buttonStyle(.bordered)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+        } header: {
+            Text("No widgets yet")
+        }
+    }
+
+    /// WidgetSection lists each widget with the photo it shows now.
     private var widgetSection: some View {
         Section {
-            if let busy = model.busy {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Getting \(busy.label) ready")
-                        .font(.subheadline)
-                    if busy.total > 0 {
-                        ProgressView(value: Double(busy.done), total: Double(busy.total))
-                        Text("\(busy.done) of \(busy.total)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ProgressView()
-                    }
-                }
-            }
-            if model.widgets.isEmpty {
-                Text("Add a Matboard widget: touch and hold the Home Screen, tap Edit, then Add Widget, and choose Matboard. Touch and hold the widget and tap Edit Widget to pick its photos and look.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
             ForEach(model.widgets) { row in
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(row.title).font(.headline)
-                        Spacer()
-                        Text(familyName(row.family))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    if !row.detail.isEmpty {
-                        Text(row.detail).font(.subheadline)
-                    }
-                    Text(row.status)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if let warning = row.warning {
-                        Text(warning)
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
+                Button {
+                    selected = row
+                } label: {
+                    WidgetRowView(row: row, status: model.statusText(for: row))
                 }
-                .padding(.vertical, 2)
+                .tint(.primary)
             }
         } header: {
             Text("Your widgets")
         } footer: {
-            Text("Photos are prepared while Matboard is open, so open it now and then to bring in new ones.")
-        }
-    }
-
-    /// SetSection lists the hand-picked sets.
-    private var setSection: some View {
-        Section {
-            ForEach(model.sets) { set in
-                Button {
-                    editingSet = set
-                } label: {
-                    HStack {
-                        Text(set.name)
-                        Spacer()
-                        Text(set.items.count == 1 ? "1 photo" : "\(set.items.count) photos")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .tint(.primary)
-            }
-            .onDelete { offsets in
-                offsets.map { model.sets[$0] }.forEach(model.deleteSet)
-            }
-            Button {
-                if model.status == .notDetermined { model.requestAccess() }
-                editingSet = PhotoSet(id: UUID(), name: "", items: [])
-            } label: {
-                Label("New set", systemImage: "plus")
-            }
-        } header: {
-            Text("Hand-picked sets")
-        }
-    }
-
-    /// PresetSection lists the named looks.
-    private var presetSection: some View {
-        Section {
-            ForEach(model.presets) { preset in
-                Button(preset.name) { editingPreset = preset }
-                    .tint(.primary)
-            }
-            .onDelete { offsets in
-                offsets.map { model.presets[$0] }.forEach(model.deletePreset)
-            }
-            Button {
-                editingPreset = Preset(id: UUID(), name: "", look: .standard)
-            } label: {
-                Label("New preset", systemImage: "plus")
-            }
-        } header: {
-            Text("Presets")
-        } footer: {
-            Text("A preset is a saved look. Pick it in any widget's settings to use the same framing, mat, filter, and caption.")
-        }
-    }
-
-    /// FamilyName names a widget size.
-    private func familyName(_ family: Family) -> String {
-        switch family {
-        case .small: return "Small"
-        case .medium: return "Medium"
-        case .large: return "Large"
-        case .extraLarge: return "Extra large"
+            Text("Matboard gets new photos ready each time you open it.")
         }
     }
 
@@ -195,13 +132,189 @@ struct HomeView: View {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(url)
     }
+}
 
-    /// PresentLimitedPicker lets the owner share more photos with Matboard.
-    private func presentLimitedPicker() {
-        guard let root = UIApplication.shared.connectedScenes
-            .compactMap({ $0 as? UIWindowScene })
-            .first?.keyWindow?.rootViewController
-        else { return }
-        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: root)
+/// WidgetRowView is one widget in the list: the photo it shows, its size, source, and status.
+struct WidgetRowView: View {
+    /// Row is the widget.
+    var row: WidgetRow
+    /// Status is the row's status, with progress while preparing.
+    var status: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            WidgetThumbnail(path: row.photoPath, family: row.family, height: 56)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.source).font(.headline).lineLimit(1)
+                Text(familyName(row.family))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if let warning = row.warning {
+                    Text(warning)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// WidgetThumbnail draws the photo a widget shows, shaped like the widget.
+struct WidgetThumbnail: View {
+    /// Path is the prepared photo, or nil when there is none yet.
+    var path: String?
+    /// Family decides the thumbnail's shape.
+    var family: Family
+    /// Height is the thumbnail's height in points.
+    var height: CGFloat
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: height * 0.18, style: .continuous)
+        Group {
+            if let path, let image = UIImage(contentsOfFile: path) {
+                Image(uiImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                Rectangle()
+                    .fill(Color(.tertiarySystemFill))
+                    .overlay(Image(systemName: "photo").foregroundStyle(.secondary))
+            }
+        }
+        .frame(width: height * aspect(family), height: height)
+        .clipShape(shape)
+        .accessibilityHidden(true)
+    }
+
+    /// Aspect is a widget size's width over its height.
+    private func aspect(_ family: Family) -> CGFloat {
+        family == .medium ? 2.13 : 1
+    }
+}
+
+/// WidgetDetailView shows a widget's photo larger and how to change it.
+struct WidgetDetailView: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    /// Row is the widget.
+    var row: WidgetRow
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 20) {
+                WidgetThumbnail(path: row.photoPath, family: row.family, height: row.family == .medium ? 150 : 240)
+                VStack(spacing: 4) {
+                    Text(row.source).font(.title3.weight(.semibold))
+                    Text("\(familyName(row.family)) · \(model.statusText(for: row))")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Text("To change this widget, touch and hold it on your Home Screen and tap Edit Widget.")
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+                Spacer()
+            }
+            .padding(.top, 24)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// SetsTab lists the hand-picked sets.
+struct SetsTab: View {
+    @EnvironmentObject private var model: AppModel
+    /// Editing is the set open in the editor.
+    @State private var editing: PhotoSet?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if model.sets.isEmpty {
+                    Text("A set is a hand-picked group of photos. Make one, then choose it as a widget's source.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(model.sets) { set in
+                    Button {
+                        editing = set
+                    } label: {
+                        HStack {
+                            Text(set.name)
+                            Spacer()
+                            Text(set.items.count == 1 ? "1 photo" : "\(set.items.count) photos")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(.primary)
+                }
+                .onDelete { offsets in
+                    offsets.map { model.sets[$0] }.forEach(model.deleteSet)
+                }
+                Button {
+                    if model.status == .notDetermined { model.requestAccess() }
+                    editing = PhotoSet(id: UUID(), name: "", items: [])
+                } label: {
+                    Label("New set", systemImage: "plus")
+                }
+            }
+            .navigationTitle("Sets")
+            .sheet(item: $editing) { set in
+                SetEditorView(set: set)
+                    .environmentObject(model)
+            }
+        }
+    }
+}
+
+/// PresetsTab lists the named looks.
+struct PresetsTab: View {
+    @EnvironmentObject private var model: AppModel
+    /// Editing is the preset open in the editor.
+    @State private var editing: Preset?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if model.presets.isEmpty {
+                    Text("A preset saves a look so you can use it on other widgets.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(model.presets) { preset in
+                    Button(preset.name) { editing = preset }
+                        .tint(.primary)
+                }
+                .onDelete { offsets in
+                    offsets.map { model.presets[$0] }.forEach(model.deletePreset)
+                }
+                Button {
+                    editing = Preset(id: UUID(), name: "", look: .standard)
+                } label: {
+                    Label("New preset", systemImage: "plus")
+                }
+            }
+            .navigationTitle("Presets")
+            .sheet(item: $editing) { preset in
+                PresetEditorView(preset: preset)
+                    .environmentObject(model)
+            }
+        }
+    }
+}
+
+/// FamilyName names a widget size.
+func familyName(_ family: Family) -> String {
+    switch family {
+    case .small: return "Small"
+    case .medium: return "Medium"
+    case .large: return "Large"
+    case .extraLarge: return "Extra large"
     }
 }

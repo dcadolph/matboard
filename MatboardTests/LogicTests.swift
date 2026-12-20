@@ -360,3 +360,53 @@ final class EditorChoiceTests: XCTestCase {
         }
     }
 }
+
+final class CurrentPhotoTests: XCTestCase {
+    /// TestMatchesWidgetTimeline checks the app's current photo is the widget's first entry.
+    func testMatchesWidgetTimeline() {
+        let calendar = chicago()
+        let items = (0..<7).map { PoolItem(assetID: "a\($0)", file: "f\($0).jpg", date: nil, place: nil, dayKey: nil) }
+        let tests: [(order: PhotoOrder, offset: Int, at: Date)] = [
+            (.shuffle, 0, date(2026, 12, 18, 9, 5)), // Test 0: Shuffle, no offset.
+            (.shuffle, 4_321, date(2026, 12, 18, 23, 59)), // Test 1: Shuffle with a hidden start.
+            (.newestFirst, 3, date(2027, 1, 1, 0, 0)), // Test 2: Fixed order across a year.
+        ]
+        for (testNum, test) in tests.enumerated() {
+            let spec = PoolSpec(
+                source: Source(kind: .library, collectionID: ""),
+                filter: SourceFilter(includeLivePhotos: true, skipScreenshots: true, orientation: .all),
+                order: test.order, rotation: .interval(minutes: 60), look: .standard, family: .small
+            )
+            let manifest = PoolManifest(key: spec.key, spec: spec, createdAt: test.at, startSlot: 11, items: items)
+            let got = CurrentPhoto.item(manifest, spec: spec, offset: test.offset, now: test.at, calendar: calendar)
+            let first = Schedule.timeline(
+                now: test.at, rotation: spec.rotation, count: { _ in items.count }, offset: test.offset,
+                startSlot: 11, reshuffle: test.order == .shuffle, calendar: calendar
+            )[0]
+            XCTAssertEqual(got, items[first.index], "test \(testNum)")
+        }
+    }
+
+    /// TestOnThisDayUsesToday checks On This Day picks from the day's photos when it has any.
+    func testOnThisDayUsesToday() {
+        let calendar = chicago()
+        let at = date(2026, 12, 18, 10)
+        let items = [
+            PoolItem(assetID: "old", file: "a.jpg", date: nil, place: nil, dayKey: "12-17"),
+            PoolItem(assetID: "today", file: "b.jpg", date: nil, place: nil, dayKey: "12-18"),
+        ]
+        let manifest = PoolManifest(
+            key: "k",
+            spec: PoolSpec(
+                source: Source(kind: .onThisDay, collectionID: ""),
+                filter: SourceFilter(includeLivePhotos: true, skipScreenshots: true, orientation: .all),
+                order: .newestFirst, rotation: .daily(hour: 7, minute: 0), look: .standard, family: .small
+            ),
+            createdAt: at, startSlot: 0, items: items
+        )
+        XCTAssertEqual(CurrentPhoto.items(manifest, kind: .onThisDay, on: at, calendar: calendar).map(\.assetID), ["today"])
+        XCTAssertEqual(CurrentPhoto.items(manifest, kind: .library, on: at, calendar: calendar).count, 2)
+        let none = date(2026, 6, 1)
+        XCTAssertEqual(CurrentPhoto.items(manifest, kind: .onThisDay, on: none, calendar: calendar).count, 2)
+    }
+}

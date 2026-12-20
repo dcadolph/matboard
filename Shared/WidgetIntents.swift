@@ -241,7 +241,11 @@ struct PhotoWidgetIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Photos"
     static var description = IntentDescription("Choose the photos and how they look.")
 
-    @Parameter(title: "Source", default: .library)
+    @Parameter(
+        title: "Source",
+        description: "With limited photo access, Whole library shows only the photos you allowed.",
+        default: .library
+    )
     var source: SourceKind
 
     @Parameter(title: "Album")

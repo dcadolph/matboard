@@ -39,22 +39,42 @@ final class FlowTests: XCTestCase {
         }
     }
 
-    /// TestFirstRunAndSet grants access, then makes a two-photo set with a focus point.
+    /// TestFirstRunAndSet walks the first-run cards, grants access, then makes a two-photo set.
     func testFirstRunAndSet() {
         let app = XCUIApplication()
+        app.launchArguments = ["--reset-first-run"]
         app.launch()
-        XCTAssertTrue(app.navigationBars["Matboard"].waitForExistence(timeout: 10))
-        snap(app, "1-first-run")
-        let choose = app.buttons["Choose photos"]
-        if choose.exists {
-            choose.tap()
+        XCTAssertTrue(app.staticTexts["Your photos, framed."].waitForExistence(timeout: 10))
+        snap(app, "1-card-welcome")
+        app.swipeLeft()
+        XCTAssertTrue(app.staticTexts["Choose your photos."].waitForExistence(timeout: 3))
+        snap(app, "2-card-access")
+        let allow = app.buttons["Allow Photos"]
+        if allow.exists {
+            allow.tap()
             allowPhotos(app)
         }
-        XCTAssertFalse(app.buttons["Choose photos"].waitForExistence(timeout: 2))
-        snap(app, "2-home")
+        XCTAssertTrue(app.staticTexts["Add a widget."].waitForExistence(timeout: 8))
+        sleep(2)
+        snap(app, "3-card-add-widget")
+        app.swipeLeft()
+        XCTAssertTrue(app.staticTexts["Make it yours."].waitForExistence(timeout: 3))
+        snap(app, "4-card-make-it-yours")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Choose photos"].exists)
+        sleep(3)
+        snap(app, "5-widgets")
 
+        app.buttons["Help"].tap()
+        app.buttons["Adding a widget"].tap()
+        XCTAssertTrue(app.staticTexts["Add a widget."].waitForExistence(timeout: 3))
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 5))
+
+        app.tabBars.buttons["Sets"].tap()
+        snap(app, "6-sets-empty")
         app.buttons["New set"].tap()
-        snap(app, "3-new-set")
         app.textFields.firstMatch.tap()
         dismissKeyboardTip(app)
         app.textFields.firstMatch.typeText("Trips\n")
@@ -62,16 +82,21 @@ final class FlowTests: XCTestCase {
         XCTAssertTrue(app.buttons["Photo 1"].waitForExistence(timeout: 5))
         app.buttons["Photo 1"].tap()
         app.buttons["Photo 2"].tap()
-        snap(app, "4-picker")
         XCTAssertTrue(app.navigationBars["2 selected"].waitForExistence(timeout: 3))
         app.buttons["Done"].tap()
-        snap(app, "5-set")
         app.buttons["Save"].tap()
         XCTAssertTrue(app.staticTexts["Trips"].waitForExistence(timeout: 5))
+        snap(app, "7-sets")
 
+        app.tabBars.buttons["Presets"].tap()
+        snap(app, "8-presets-empty")
         app.buttons["New preset"].tap()
-        snap(app, "6-preset")
         app.buttons["Cancel"].tap()
-        snap(app, "7-home-after")
+
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Your photos, framed."].exists)
     }
 }

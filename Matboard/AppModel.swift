@@ -7,24 +7,28 @@ import WidgetKit
 
 /// WidgetRow describes one widget on the Home Screen for the app's list.
 struct WidgetRow: Identifiable, Equatable {
-    /// ID is unique per widget size and pool.
+    /// ID is unique per widget.
     var id: String
     /// Family is the widget size.
     var family: Family
-    /// Title names the source.
-    var title: String
-    /// Detail describes rotation and order.
-    var detail: String
-    /// Status is the pool's state in words.
+    /// Source names the source in plain words, such as "Set: Beach 2025".
+    var source: String
+    /// PoolKey names the pool the widget shows, or nil while its settings are incomplete.
+    var poolKey: String?
+    /// Start is the widget's hidden start, which moves it along its pool.
+    var start: Int
+    /// Status is the widget's state in words when it is not preparing.
     var status: String
+    /// PhotoPath is the prepared photo the widget shows now, when there is one.
+    var photoPath: String?
     /// Warning says plainly when the source needs more than the access granted.
     var warning: String?
 }
 
 /// Busy describes preparation in progress.
 struct Busy: Equatable {
-    /// Label names what is being prepared.
-    var label: String
+    /// Key names the pool being prepared.
+    var key: String
     /// Done counts photos finished.
     var done: Int
     /// Total counts photos chosen.
@@ -83,10 +87,14 @@ final class AppModel: ObservableObject {
 
     /// RequestAccess asks for photo access, then refreshes.
     func requestAccess() {
-        Task {
-            status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-            refresh()
-        }
+        Task { _ = await requestAccessNow() }
+    }
+
+    /// RequestAccessNow asks for photo access, starts a refresh, and returns the answer.
+    func requestAccessNow() async -> PHAuthorizationStatus {
+        status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        refresh()
+        return status
     }
 
     /// Open handles a link from a widget.
@@ -99,6 +107,18 @@ final class AppModel: ObservableObject {
         case nil:
             break
         }
+    }
+
+    /// RefreshAndWait refreshes and returns once the pass is done, for pull to refresh.
+    func refreshAndWait() async {
+        refresh()
+        await running?.value
+    }
+
+    /// StatusText is a row's status, with preparation progress while its pool is being prepared.
+    func statusText(for row: WidgetRow) -> String {
+        guard let busy, busy.key == row.poolKey else { return row.status }
+        return busy.total > 0 ? "Getting photos ready, \(busy.done) of \(busy.total)" : "Getting photos ready"
     }
 
     /// Refresh lists the widgets and prepares any pool that needs it. Force prepares them all.
@@ -148,15 +168,16 @@ final class AppModel: ObservableObject {
             switch intent.resolve(family: family, store: store, calendar: calendar) {
             case .incomplete(let text):
                 rows.append(WidgetRow(
-                    id: "\(rows.count)-incomplete", family: family, title: title(for: intent),
-                    detail: "", status: text, warning: nil
+                    id: "\(rows.count)-incomplete", family: family, source: source(for: intent),
+                    poolKey: nil, start: 0, status: text, photoPath: nil, warning: nil
                 ))
             case .ready(let spec):
                 specs[spec.key] = spec
+                let start = intent.start ?? 0
                 rows.append(WidgetRow(
-                    id: "\(rows.count)-\(spec.key)", family: family, title: title(for: intent),
-                    detail: detail(for: spec), status: roundStatus(for: spec) ?? status(for: spec.key),
-                    warning: warning(for: spec)
+                    id: "\(rows.count)-\(spec.key)", family: family, source: source(for: intent),
+                    poolKey: spec.key, start: start, status: roundStatus(for: spec) ?? status(for: spec.key),
+                    photoPath: photoPath(for: spec, start: start), warning: warning(for: spec)
                 ))
             }
         }
@@ -169,19 +190,19 @@ final class AppModel: ObservableObject {
         for (key, spec) in specs.sorted(by: { $0.key < $1.key }) {
             let now = Date()
             guard force || preparer.needsRefill(spec, now: now) else { continue }
-            let label = rows.first(where: { $0.id.hasSuffix(key) })?.title ?? "Photos"
-            busy = Busy(label: label, done: 0, total: 0)
+            busy = Busy(key: key, done: 0, total: 0)
             do {
                 try await preparer.prepare(spec, now: now) { done, total in
-                    Task { @MainActor in self.busy = Busy(label: label, done: done, total: total) }
+                    Task { @MainActor in self.busy = Busy(key: key, done: done, total: total) }
                 }
             } catch {
                 log.error("prepare failed: \(String(describing: error), privacy: .public)")
             }
             widgets = widgets.map { row in
-                guard row.id.hasSuffix(key) else { return row }
+                guard row.poolKey == key else { return row }
                 var updated = row
                 updated.status = self.status(for: key)
+                updated.photoPath = self.photoPath(for: spec, start: row.start)
                 return updated
             }
             WidgetCenter.shared.reloadTimelines(ofKind: WidgetKinds.photo)
@@ -231,45 +252,33 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Title names a widget's source.
-    private func title(for intent: PhotoWidgetIntent) -> String {
+    /// Source names a widget's source in plain words.
+    private func source(for intent: PhotoWidgetIntent) -> String {
         switch intent.source {
         case .library: return "Whole library"
         case .onThisDay: return "On This Day"
         case .album:
             guard let album = intent.album, album.id != placeholderID else { return "Album" }
-            return album.title
+            return "Album: \(album.title)"
         case .handPicked:
             guard let set = intent.photoSet, set.id != placeholderID else { return "Hand-picked set" }
-            return set.name
+            return "Set: \(set.name)"
         }
     }
 
-    /// Detail describes a widget's rotation and order.
-    private func detail(for spec: PoolSpec) -> String {
-        let order: String
-        switch spec.order {
-        case .shuffle: order = "Shuffled"
-        case .newestFirst: order = "Newest first"
-        case .oldestFirst: order = "Oldest first"
-        }
-        let rotation: String
-        switch spec.rotation {
-        case .interval(let minutes):
-            rotation = minutes < 60 ? "every \(minutes) minutes" : minutes == 60 ? "every hour" : "every \(minutes / 60) hours"
-        case .daily(let hour, let minute):
-            let time = Calendar.current.date(from: DateComponents(hour: hour, minute: minute)) ?? Date()
-            rotation = "daily at \(time.formatted(date: .omitted, time: .shortened))"
-        case .manual:
-            rotation = "changes when you tap Next"
-        }
-        return "\(order), \(rotation)"
+    /// PhotoPath returns the prepared photo a widget with this spec and start shows now.
+    private func photoPath(for spec: PoolSpec, start: Int) -> String? {
+        guard let manifest = try? store.manifest(spec.key) else { return nil }
+        let offset = ((try? store.state(spec.key))?.offset ?? 0) + start
+        guard let item = CurrentPhoto.item(manifest, spec: spec, offset: offset, now: Date(), calendar: .current)
+        else { return nil }
+        return store.poolDirectory(spec.key).appendingPathComponent(item.file).path
     }
 
     /// Status describes a pool in words.
     private func status(for key: String) -> String {
         guard let manifest = try? store.manifest(key) else { return "Not ready yet" }
-        return manifest.items.count == 1 ? "1 photo ready" : "\(manifest.items.count) photos ready"
+        return manifest.items.isEmpty ? "No photos match this widget's settings" : "Ready"
     }
 
     /// RoundStatus asks the owner to open Matboard once a pool has shown every photo. The widget

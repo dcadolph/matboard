@@ -1,0 +1,175 @@
+import Photos
+import SwiftUI
+
+/// CardsRequest says which first-run cards to show.
+enum CardsRequest: String, Identifiable {
+    /// All shows every card from the first.
+    case all
+    /// FromAddWidget shows every card, opened on Add a widget.
+    case fromAddWidget
+    /// AddWidgetOnly shows the Add a widget card alone.
+    case addWidgetOnly
+
+    var id: String { rawValue }
+}
+
+/// Card is one first-run card.
+enum Card: Int, CaseIterable, Identifiable {
+    case welcome
+    case access
+    case addWidget
+    case makeItYours
+
+    var id: Int { rawValue }
+
+    /// Title heads the card.
+    var title: String {
+        switch self {
+        case .welcome: return "Your photos, framed."
+        case .access: return "Choose your photos."
+        case .addWidget: return "Add a widget."
+        case .makeItYours: return "Make it yours."
+        }
+    }
+
+    /// Text explains the card.
+    var text: String {
+        switch self {
+        case .welcome:
+            return "Matboard puts your own photos on your Home Screen and changes them through the day. Free, no ads, nothing leaves your phone."
+        case .access:
+            return "Matboard needs access to your photos to fill its widgets. You can allow all of them or only the ones you pick."
+        case .addWidget:
+            return "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget, and choose Matboard. A new widget already shows your photos, so there's nothing else to set up."
+        case .makeItYours:
+            return "Touch and hold a widget and tap Edit Widget to choose which photos it shows, its look, and how often it changes. Sets are for hand-picked photos, and you only need one if you want that."
+        }
+    }
+}
+
+/// FirstRunView shows the cards that explain Matboard, swiped sideways with page dots.
+struct FirstRunView: View {
+    @EnvironmentObject private var model: AppModel
+    /// Request says which cards to show.
+    var request: CardsRequest
+    /// Finish closes the cards.
+    var finish: () -> Void
+    /// Page is the card on screen.
+    @State private var page: Card = .welcome
+    /// AccessNote reports the answer to the photo prompt.
+    @State private var accessNote: String?
+
+    /// Cards lists the cards this request shows.
+    private var cards: [Card] { request == .addWidgetOnly ? [.addWidget] : Card.allCases }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button("Skip", action: finish)
+                    .padding()
+            }
+            TabView(selection: $page) {
+                ForEach(cards) { card in
+                    cardView(card).tag(card)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: cards.count > 1 ? .always : .never))
+            .indexViewStyle(.page(backgroundDisplayMode: .always))
+        }
+        .onAppear {
+            page = request == .all ? .welcome : .addWidget
+            accessNote = note(for: model.status)
+        }
+    }
+
+    /// CardView lays out one card: picture, title, text, then its buttons.
+    private func cardView(_ card: Card) -> some View {
+        VStack(spacing: 18) {
+            picture(card)
+                .frame(maxWidth: .infinity)
+                .frame(height: 300)
+            Text(card.title)
+                .font(.title2.weight(.bold))
+                .multilineTextAlignment(.center)
+            Text(card.text)
+                .font(.body)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            buttons(card)
+            Spacer(minLength: 48)
+        }
+        .padding(.horizontal, 28)
+        .frame(maxWidth: 560)
+    }
+
+    /// Picture draws a card's illustration.
+    @ViewBuilder
+    private func picture(_ card: Card) -> some View {
+        switch card {
+        case .welcome: HomeScreenArt()
+        case .access: PhotoStackArt()
+        case .addWidget: AddWidgetAnimation()
+        case .makeItYours: EditMenuArt()
+        }
+    }
+
+    /// Buttons draws a card's actions.
+    @ViewBuilder
+    private func buttons(_ card: Card) -> some View {
+        switch card {
+        case .access:
+            if let accessNote {
+                Text(accessNote)
+                    .font(.headline)
+            } else {
+                VStack(spacing: 10) {
+                    Button("Allow Photos") { allowPhotos() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                    Button("Not now") { advance(from: .access) }
+                        .font(.subheadline)
+                }
+            }
+        case .makeItYours:
+            doneButton
+        case .addWidget where cards.count == 1:
+            doneButton
+        default:
+            EmptyView()
+        }
+    }
+
+    /// DoneButton closes the cards.
+    private var doneButton: some View {
+        Button("Done", action: finish)
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+    }
+
+    /// AllowPhotos shows the system prompt, reports the answer, then moves on.
+    private func allowPhotos() {
+        Task {
+            let status = await model.requestAccessNow()
+            withAnimation { accessNote = note(for: status) }
+            try? await Task.sleep(for: .seconds(1.2))
+            advance(from: .access)
+        }
+    }
+
+    /// Advance moves to the card after card.
+    private func advance(from card: Card) {
+        guard let next = Card(rawValue: card.rawValue + 1), page == card else { return }
+        withAnimation { page = next }
+    }
+
+    /// Note words the answer to the photo prompt, or nil before there is one.
+    private func note(for status: PHAuthorizationStatus) -> String? {
+        switch status {
+        case .authorized, .limited: return "All set"
+        case .notDetermined: return nil
+        default: return "You can allow photos later in Settings"
+        }
+    }
+}

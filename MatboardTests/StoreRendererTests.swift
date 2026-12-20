@@ -1,4 +1,5 @@
 import CoreGraphics
+import SwiftUI
 import UIKit
 import XCTest
 
@@ -142,5 +143,32 @@ final class RendererTests: XCTestCase {
         )
         let corner = image.cgImage!.cropping(to: CGRect(x: 0, y: 0, width: 4, height: 4))!
         XCTAssertGreaterThan(average(corner).red, 240)
+    }
+}
+
+/// IllustrationTests draw each first-run picture, saving them for review when asked.
+@MainActor
+final class IllustrationTests: XCTestCase {
+    /// TestDrawings renders every picture and each Reduce Motion still to a non-empty image.
+    func testDrawings() throws {
+        var views: [(String, AnyView)] = [
+            ("home-screen", AnyView(HomeScreenArt())),
+            ("photo-stack", AnyView(PhotoStackArt())),
+            ("edit-menu", AnyView(EditMenuArt())),
+        ]
+        for (index, still) in AddWidgetSteps.stills.enumerated() {
+            views.append(("add-widget-\(index)", AnyView(AddWidgetScene(time: still.time))))
+        }
+        views.append(("add-widget-end", AnyView(AddWidgetScene(time: 6.5))))
+        let samples = ProcessInfo.processInfo.environment["MATBOARD_SAMPLES"]
+        for (name, view) in views {
+            let renderer = ImageRenderer(content: view.frame(width: 320, height: 300).background(Color.white))
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.uiImage, name)
+            XCTAssertEqual(image.size, CGSize(width: 320, height: 300), name)
+            if let samples, let data = image.pngData() {
+                try data.write(to: URL(fileURLWithPath: samples).appendingPathComponent("\(name).png"))
+            }
+        }
     }
 }

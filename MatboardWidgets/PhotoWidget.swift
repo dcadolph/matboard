@@ -75,10 +75,7 @@ struct PhotoProvider: AppIntentTimelineProvider {
         let offset = ((try? store.state(key))?.offset ?? 0) + (configuration.start ?? 0)
         let directory = store.poolDirectory(key)
         func items(on date: Date) -> [PoolItem] {
-            guard spec.source.kind == .onThisDay else { return manifest.items }
-            let day = OnThisDay.dayKey(date, calendar: calendar)
-            let today = manifest.items.filter { $0.dayKey == day }
-            return today.isEmpty ? manifest.items : today
+            CurrentPhoto.items(manifest, kind: spec.source.kind, on: date, calendar: calendar)
         }
         let scheduled = Schedule.timeline(
             now: now,
