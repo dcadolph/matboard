@@ -103,6 +103,7 @@ final class Refill {
             return one < two
         }
         steps: for goal in [PoolPlan.Goal.firstFill, .full, .roll] {
+            defer { if goal != .roll { recordUsage(jobs, preparer: preparer) } }
             for job in ordered {
                 guard !Task.isCancelled, left > 0 else { break steps }
                 let now = Date()
@@ -162,7 +163,8 @@ final class Refill {
         }
     }
 
-    /// RecordUsage writes the disk report.
+    /// RecordUsage writes the disk report. A pass writes one after each step, so a short visit
+    /// to the app still leaves a report.
     private func recordUsage(_ jobs: [String: PoolJob], preparer: Preparer) {
         let store = preparer.store
         let pools = jobs.values.sorted { $0.spec.key < $1.spec.key }.map { job -> PoolUsage in
