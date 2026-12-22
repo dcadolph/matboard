@@ -71,6 +71,12 @@ struct PhotoProvider: AppIntentTimelineProvider {
     ) async -> (entries: [PhotoEntry], policy: TimelineReloadPolicy) {
         let store = Store.shared
         let calendar = Calendar.current
+        var build = Build(date: now, family: family, photos: 0, purged: 0, quick: nil, shown: "message")
+        defer {
+            if mayPrepare {
+                store.appendDiagnostic(build, log: "timeline")
+            }
+        }
         func message(_ text: String, link: URL = Links.setup, retry: Bool = false) -> ([PhotoEntry], TimelineReloadPolicy) {
             ([PhotoEntry(date: now, photo: nil, message: text, link: link)],
              retry ? .after(now.addingTimeInterval(Self.retry)) : .never)
@@ -83,15 +89,20 @@ struct PhotoProvider: AppIntentTimelineProvider {
         }
         let key = spec.key
         var manifest = try? store.manifest(key)
-        if mayPrepare, manifest?.items.isEmpty == false, Library.purgeGone(key, store: store) > 0 {
-            manifest = try? store.manifest(key)
+        if mayPrepare, manifest?.items.isEmpty == false {
+            build.purged = Library.purgeGone(key, store: store)
+            if build.purged > 0 {
+                manifest = try? store.manifest(key)
+            }
         }
+        build.photos = manifest?.items.count ?? 0
         var outcome = QuickFill.Outcome.notReady
         if manifest?.items.isEmpty ?? true, mayPrepare {
             let metrics = store.deviceMetrics() ?? DeviceMetrics(width: 393, height: 852, scale: 3, isPad: false)
             outcome = await QuickFill.fill(
                 spec, family: family, target: metrics.pixelSize(for: family), store: store, now: now, calendar: calendar
             )
+            build.quick = "\(outcome)"
             if outcome == .filled {
                 manifest = try? store.manifest(key)
             }
@@ -101,6 +112,7 @@ struct PhotoProvider: AppIntentTimelineProvider {
                 return message(Self.noMatch, retry: true)
             }
             if let borrowed = borrow(spec, configuration: configuration, family: family, store: store, now: now) {
+                build.shown = "borrowed"
                 return ([borrowed], .after(now.addingTimeInterval(Self.retry)))
             }
             return message(Self.needsPrepare, link: Links.prepare(poolKey: key), retry: true)
@@ -131,8 +143,25 @@ struct PhotoProvider: AppIntentTimelineProvider {
             )
             return PhotoEntry(date: slot.date, photo: content, message: "", link: nil)
         }
+        build.shown = "pool"
         let policy: TimelineReloadPolicy = spec.rotation == .manual ? .never : .atEnd
         return (entries, policy)
+    }
+
+    /// Build is one timeline build, written to the timeline log for measurement.
+    struct Build: Codable {
+        /// Date is when the build ran.
+        var date: Date
+        /// Family is the widget size.
+        var family: Family
+        /// Photos counts the pool's photos after gone ones were dropped.
+        var photos: Int
+        /// Purged counts photos dropped for being deleted or hidden.
+        var purged: Int
+        /// Quick is how the widget's own fill ended, when it ran.
+        var quick: String?
+        /// Shown says what the widget shows: pool, borrowed, or message.
+        var shown: String
     }
 
     /// Borrow returns a photo from another prepared pool with the same source, preferring one of
