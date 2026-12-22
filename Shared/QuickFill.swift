@@ -8,6 +8,10 @@ enum QuickFill {
     static let perCall = 3
     /// MemoryLimit stops preparing once the extension's footprint passes it.
     static let memoryLimit = 20_000_000
+    /// Candidates is how many photos one call may try, so photos below the floor can be passed over.
+    static let candidates = 6
+    /// FloorShare is the smallest browsing copy accepted, as a share of the widget's short side.
+    static let floorShare = 0.6
 
     /// Run is one quick fill, written to the extension log for measurement.
     struct Run: Codable {
@@ -27,6 +31,8 @@ enum QuickFill {
         var smaller: Int
         /// SmallestSide is the shortest side in pixels of any source photo used, or zero.
         var smallestSide: Int
+        /// BelowFloor counts browsing copies passed over for being under the floor.
+        var belowFloor: Int
         /// Milliseconds is how long the run took.
         var milliseconds: Int
         /// Result says how the run ended.
@@ -35,7 +41,9 @@ enum QuickFill {
 
     /// Fill prepares up to PerCall photos into an empty pool and reports whether the pool now
     /// has photos. Place names are left out, so photos with a place caption are marked for the
-    /// app to draw again, and so are photos drawn from the smaller browsing copy.
+    /// app to draw again, and so are photos drawn from the smaller browsing copy. A browsing
+    /// copy under FloorShare of the widget's short side is passed over for the next photo, unless
+    /// none clears the floor, when the largest one is shown rather than nothing.
     static func fill(
         _ spec: PoolSpec, family: Family, target: CGSize, store: Store, now: Date, calendar: Calendar
     ) async -> Bool {
@@ -43,7 +51,7 @@ enum QuickFill {
         let started = Date()
         var run = Run(
             date: now, family: family, readable: true, photos: 0, startBytes: Memory.footprint(), peakBytes: 0,
-            smaller: 0, smallestSide: 0, milliseconds: 0, result: "ok"
+            smaller: 0, smallestSide: 0, belowFloor: 0, milliseconds: 0, result: "ok"
         )
         defer {
             run.milliseconds = Int(Date().timeIntervalSince(started) * 1000)
@@ -63,7 +71,7 @@ enum QuickFill {
                 guard (try? store.manifest(key))?.items.isEmpty ?? true else { return [] }
                 var history = (try? store.history(key)) ?? .empty
                 let chosen = try Library.choose(
-                    spec, count: perCall, day: day, history: &history, exclude: [], store: store, calendar: calendar
+                    spec, count: candidates, day: day, history: &history, exclude: [], store: store, calendar: calendar
                 )
                 try store.saveHistory(history, key)
                 return chosen
@@ -79,14 +87,15 @@ enum QuickFill {
         let focus = Library.focusPoints(spec, store: store)
         let showsPlace = spec.look.caption.showsPlace
         let dayKey = day.map { OnThisDay.dayKey($0, calendar: calendar) }
+        let floor = Int((Double(min(target.width, target.height)) * floorShare).rounded(.up))
         var items: [PoolItem] = []
-        for asset in picks {
-            guard let loaded = await Library.loadLocal(asset, target: target),
-                  let encoded = Library.draw(
+        var best: (asset: PHAsset, loaded: (image: CGImage, full: Bool))?
+        func add(_ asset: PHAsset, _ loaded: (image: CGImage, full: Bool)) -> Bool {
+            guard let encoded = Library.draw(
                       loaded.image, target: target, look: spec.look, focusPoint: focus[asset.localIdentifier]
                   ),
                   let file = try? Library.write(encoded, key: key, store: store)
-            else { continue }
+            else { return true }
             items.append(PoolItem(
                 assetID: asset.localIdentifier, file: file, date: asset.creationDate, place: nil, dayKey: dayKey,
                 stamp: PoolPlan.stamp(target: target, quick: showsPlace || !loaded.full), bytes: encoded.data.count
@@ -99,8 +108,24 @@ enum QuickFill {
             run.peakBytes = max(run.peakBytes, Memory.footprint())
             if run.peakBytes > memoryLimit {
                 run.result = "stopped at the memory limit"
-                break
+                return false
             }
+            return true
+        }
+        for asset in picks where items.count < perCall {
+            guard let loaded = await Library.loadLocal(asset, target: target) else { continue }
+            let side = min(loaded.image.width, loaded.image.height)
+            if !loaded.full, side < floor {
+                run.belowFloor += 1
+                if side > best.map({ min($0.loaded.image.width, $0.loaded.image.height) }) ?? 0 {
+                    best = (asset, loaded)
+                }
+                continue
+            }
+            guard add(asset, loaded) else { break }
+        }
+        if items.isEmpty, let best {
+            _ = add(best.asset, best.loaded)
         }
         run.photos = items.count
         guard !items.isEmpty else {

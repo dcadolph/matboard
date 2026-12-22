@@ -144,6 +144,32 @@ final class PreparerTests: XCTestCase {
         XCTAssertEqual(try preparer.store.manifest(spec.key)?.items.count, manifest.items.count)
     }
 
+    /// TestPurgeGone checks a photo no longer in the library leaves the pool with its file,
+    /// and the photos still there stay.
+    func testPurgeGone() async throws {
+        try requireLibrary()
+        let preparer = makePreparer()
+        let store = preparer.store
+        let job = PoolJob(spec: spec(), families: [.small], starts: [0])
+        try await fill(preparer, job, .firstFill)
+        var manifest = try XCTUnwrap(try store.manifest(job.spec.key))
+        let kept = manifest.items.count
+        XCTAssertGreaterThan(kept, 0)
+        var gone = manifest.items[0]
+        gone.assetID = "deleted-photo"
+        gone.file = "deleted.heic"
+        try Data([1]).write(to: store.poolDirectory(job.spec.key).appendingPathComponent(gone.file))
+        manifest.items.append(gone)
+        try store.saveManifest(manifest)
+        XCTAssertEqual(Library.purgeGone(job.spec.key, store: store), 1)
+        let after = try XCTUnwrap(try store.manifest(job.spec.key))
+        XCTAssertEqual(after.items.count, kept)
+        XCTAssertFalse(after.items.contains { $0.assetID == "deleted-photo" })
+        let path = store.poolDirectory(job.spec.key).appendingPathComponent(gone.file).path
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path))
+        XCTAssertEqual(Library.purgeGone(job.spec.key, store: store), 0)
+    }
+
     /// TestMissingAlbum checks a deleted album is reported.
     func testMissingAlbum() async throws {
         try requireLibrary()

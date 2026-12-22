@@ -71,6 +71,8 @@ final class AppModel: ObservableObject {
     private var rerun = false
     /// Priority names the pool a widget's tap asked to prepare first.
     private var priority: String?
+    /// Watcher passes photo library changes in while the app runs.
+    private var watcher: LibraryWatcher?
 
     /// Granted reports whether the app can read any photos.
     var granted: Bool { status == .authorized || status == .limited }
@@ -164,6 +166,10 @@ final class AppModel: ObservableObject {
     /// Run does one refresh pass.
     private func run() async {
         status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if granted, watcher == nil {
+            watcher = LibraryWatcher { [weak self] in self?.libraryChanged() }
+        }
+        pruneSets()
         let metrics = deviceMetrics()
         try? store.saveDeviceMetrics(metrics)
         try? store.saveAccess(AccessState(granted: granted, limited: status == .limited))
@@ -353,6 +359,43 @@ final class AppModel: ObservableObject {
         refresh()
     }
 
+    /// LibraryChanged drops photos deleted from the library from sets and pools, then refreshes
+    /// when anything left, so a deletion made while the app runs leaves the widgets at once.
+    private func libraryChanged() {
+        let changed = pruneSets()
+        var purged = 0
+        for key in store.manifests().keys {
+            purged += Library.purgeGone(key, store: store)
+        }
+        guard changed || purged > 0 else { return }
+        WidgetCenter.shared.reloadAllTimelines()
+        refresh()
+    }
+
+    /// PruneSets removes photos deleted from the library from every set and its pools, and
+    /// reports whether any set changed. It runs only with full access, because with limited
+    /// access a photo the owner stopped sharing looks the same as a deleted one.
+    @discardableResult
+    private func pruneSets() -> Bool {
+        guard status == .authorized else { return false }
+        var changed: [PhotoSet] = []
+        for index in sets.indices {
+            let ids = sets[index].items.map(\.assetID)
+            let found = Library.present(ids, keepHidden: true)
+            guard found.count < Set(ids).count else { continue }
+            sets[index].items.removeAll { !found.contains($0.assetID) }
+            changed.append(sets[index])
+        }
+        guard !changed.isEmpty else { return false }
+        do {
+            try store.saveSets(sets)
+        } catch {
+            problem = "The set could not be saved."
+        }
+        changed.forEach(pruneSetPools)
+        return true
+    }
+
     /// PruneSetPools removes photos taken out of a set from every pool built on it, keeping at
     /// least the photos still in the set.
     private func pruneSetPools(_ set: PhotoSet) {
@@ -395,5 +438,27 @@ final class AppModel: ObservableObject {
             problem = "The preset could not be saved."
         }
         refresh()
+    }
+}
+
+/// LibraryWatcher passes photo library changes to a handler on the main actor.
+final class LibraryWatcher: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sendable {
+    /// Handler runs after each change.
+    private let handler: @MainActor () -> Void
+
+    /// Init registers the watcher with the photo library.
+    init(handler: @escaping @MainActor () -> Void) {
+        self.handler = handler
+        super.init()
+        PHPhotoLibrary.shared().register(self)
+    }
+
+    deinit {
+        PHPhotoLibrary.shared().unregisterChangeObserver(self)
+    }
+
+    /// PhotoLibraryDidChange hands the change to the main actor.
+    func photoLibraryDidChange(_ changeInstance: PHChange) {
+        Task { @MainActor in handler() }
     }
 }

@@ -30,7 +30,8 @@ struct PhotoEntry: TimelineEntry {
     var link: URL?
 }
 
-/// PhotoProvider builds timelines from prepared pools. When a widget's pool is empty it
+/// PhotoProvider builds timelines from prepared pools. Each build first drops photos deleted
+/// from the library or hidden. When a widget's pool is empty it
 /// prepares a few small photos itself, then borrows a photo from another pool with the same
 /// source, and only then asks to be tapped.
 struct PhotoProvider: AppIntentTimelineProvider {
@@ -80,6 +81,9 @@ struct PhotoProvider: AppIntentTimelineProvider {
         }
         let key = spec.key
         var manifest = try? store.manifest(key)
+        if mayPrepare, manifest?.items.isEmpty == false, Library.purgeGone(key, store: store) > 0 {
+            manifest = try? store.manifest(key)
+        }
         if manifest?.items.isEmpty ?? true, mayPrepare {
             let metrics = store.deviceMetrics() ?? DeviceMetrics(width: 393, height: 852, scale: 3, isPad: false)
             if await QuickFill.fill(

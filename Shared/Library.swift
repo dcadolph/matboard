@@ -101,6 +101,51 @@ enum Library {
         return options
     }
 
+    /// Present returns the identifiers among ids that the library still holds. A hidden photo
+    /// counts as present only when keepHidden is true.
+    static func present(_ ids: [String], keepHidden: Bool = false) -> Set<String> {
+        guard !ids.isEmpty else { return [] }
+        let options = PHFetchOptions()
+        options.includeHiddenAssets = true
+        var found = Set<String>()
+        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: options).enumerateObjects { asset, _, _ in
+            if keepHidden || !asset.isHidden {
+                found.insert(asset.localIdentifier)
+            }
+        }
+        return found
+    }
+
+    /// PurgeGone removes from a pool every photo deleted from the library or hidden, deletes its
+    /// prepared file, and returns how many it removed. It does nothing when the library cannot
+    /// be read, or when no photo resolves and the library shows no photos at all, so a library
+    /// that is briefly unavailable never empties a pool.
+    static func purgeGone(_ key: String, store: Store) -> Int {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited,
+              let manifest = try? store.manifest(key), !manifest.items.isEmpty
+        else { return 0 }
+        let ids = manifest.items.map(\.assetID)
+        let found = present(ids)
+        let gone = Set(ids).subtracting(found)
+        guard !gone.isEmpty else { return 0 }
+        if found.isEmpty {
+            let probe = PHFetchOptions()
+            probe.fetchLimit = 1
+            guard PHAsset.fetchAssets(with: probe).count > 0 else { return 0 }
+        }
+        var removed: [String] = []
+        try? store.withLock(key) {
+            guard var current = try store.manifest(key) else { return }
+            removed = current.items.filter { gone.contains($0.assetID) }.map(\.file)
+            guard !removed.isEmpty else { return }
+            current.items.removeAll { gone.contains($0.assetID) }
+            try store.saveManifest(current)
+        }
+        removed.forEach { store.removeImage($0, key: key) }
+        return removed.count
+    }
+
     /// Asset returns the photo with a local identifier, or nil when it is gone.
     static func asset(_ id: String) -> PHAsset? {
         PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject

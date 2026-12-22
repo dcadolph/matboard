@@ -86,7 +86,8 @@ final class Refill {
         return jobs
     }
 
-    /// Pass prepares pools in order: first fill, full, then roll. Priority goes first within
+    /// Pass first drops photos gone from the library, then prepares pools in order: first fill,
+    /// full, then roll. Priority goes first within
     /// each step. Budget caps the photos prepared, for background refresh. It returns how many
     /// tasks it finished.
     func pass(
@@ -96,6 +97,9 @@ final class Refill {
         let store = preparer.store
         var left = budget ?? Int.max
         var finished = 0
+        for key in jobs.keys where Library.purgeGone(key, store: store) > 0 {
+            poolChanged(key)
+        }
         let counts = jobs.mapValues { (try? store.manifest($0.spec.key))?.items.count ?? 0 }
         let ordered = jobs.values.sorted { left, right in
             let one = (left.spec.key == priority ? 0 : 1, counts[left.spec.key] ?? 0, left.spec.key)
