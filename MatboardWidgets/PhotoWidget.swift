@@ -37,6 +37,8 @@ struct PhotoEntry: TimelineEntry {
 struct PhotoProvider: AppIntentTimelineProvider {
     /// NeedsAccess is the message shown before the app can read photos.
     static let needsAccess = "Tap to choose photos"
+    /// NoMatch is the message shown when no photo the widget may show matches its settings.
+    static let noMatch = "No photos match this widget's settings"
     /// NeedsPrepare is the message shown when nothing else worked.
     static let needsPrepare = "Tap to get photos ready"
     /// Retry is how soon a widget showing a borrowed photo or the message tries again.
@@ -84,15 +86,20 @@ struct PhotoProvider: AppIntentTimelineProvider {
         if mayPrepare, manifest?.items.isEmpty == false, Library.purgeGone(key, store: store) > 0 {
             manifest = try? store.manifest(key)
         }
+        var outcome = QuickFill.Outcome.notReady
         if manifest?.items.isEmpty ?? true, mayPrepare {
             let metrics = store.deviceMetrics() ?? DeviceMetrics(width: 393, height: 852, scale: 3, isPad: false)
-            if await QuickFill.fill(
+            outcome = await QuickFill.fill(
                 spec, family: family, target: metrics.pixelSize(for: family), store: store, now: now, calendar: calendar
-            ) {
+            )
+            if outcome == .filled {
                 manifest = try? store.manifest(key)
             }
         }
         guard let manifest, !manifest.items.isEmpty else {
+            if outcome == .nothingMatches {
+                return message(Self.noMatch, retry: true)
+            }
             if let borrowed = borrow(spec, configuration: configuration, family: family, store: store, now: now) {
                 return ([borrowed], .after(now.addingTimeInterval(Self.retry)))
             }

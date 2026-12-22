@@ -130,7 +130,7 @@ final class PreparerTests: XCTestCase {
             spec, family: .small, target: metrics.pixelSize(for: .small), store: preparer.store, now: Date(),
             calendar: .current
         )
-        XCTAssertTrue(filled)
+        XCTAssertEqual(filled, .filled)
         let manifest = try XCTUnwrap(try preparer.store.manifest(spec.key))
         XCTAssertGreaterThan(manifest.items.count, 0)
         XCTAssertLessThanOrEqual(manifest.items.count, QuickFill.perCall)
@@ -140,7 +140,7 @@ final class PreparerTests: XCTestCase {
             spec, family: .small, target: metrics.pixelSize(for: .small), store: preparer.store, now: Date(),
             calendar: .current
         )
-        XCTAssertTrue(again)
+        XCTAssertEqual(again, .filled)
         XCTAssertEqual(try preparer.store.manifest(spec.key)?.items.count, manifest.items.count)
     }
 

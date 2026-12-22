@@ -359,6 +359,12 @@ final class AppModel: ObservableObject {
         refresh()
     }
 
+    /// ReadableCount counts the photos in a set that a widget can show, leaving out photos not
+    /// shared with Matboard, deleted, or hidden.
+    func readableCount(_ set: PhotoSet) -> Int {
+        Library.present(set.items.map(\.assetID)).count
+    }
+
     /// LibraryChanged drops photos deleted from the library from sets and pools, then refreshes
     /// when anything left, so a deletion made while the app runs leaves the widgets at once.
     private func libraryChanged() {

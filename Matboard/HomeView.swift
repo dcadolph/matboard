@@ -285,7 +285,8 @@ struct SetsTab: View {
                         HStack {
                             Text(set.name)
                             Spacer()
-                            Text(set.items.count == 1 ? "1 photo" : "\(set.items.count) photos")
+                            let count = model.readableCount(set)
+                            Text(count == 1 ? "1 photo" : "\(count) photos")
                                 .foregroundStyle(.secondary)
                         }
                     }

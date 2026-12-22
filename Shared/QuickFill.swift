@@ -39,14 +39,24 @@ enum QuickFill {
         var result: String
     }
 
-    /// Fill prepares up to PerCall photos into an empty pool and reports whether the pool now
-    /// has photos. Place names are left out, so photos with a place caption are marked for the
+    /// Outcome is how a quick fill ended.
+    enum Outcome: Equatable {
+        /// Filled means the pool has photos now.
+        case filled
+        /// NothingMatches means no photo the widget may show matches its settings, e.g. a set
+        /// whose photos are all unshared or deleted.
+        case nothingMatches
+        /// NotReady means photos may match but none could be prepared here.
+        case notReady
+    }
+
+    /// Fill prepares up to PerCall photos into an empty pool and reports how it ended. Place names are left out, so photos with a place caption are marked for the
     /// app to draw again, and so are photos drawn from the smaller browsing copy. A browsing
     /// copy under FloorShare of the widget's short side is passed over for the next photo, unless
     /// none clears the floor, when the largest one is shown rather than nothing.
     static func fill(
         _ spec: PoolSpec, family: Family, target: CGSize, store: Store, now: Date, calendar: Calendar
-    ) async -> Bool {
+    ) async -> Outcome {
         let key = spec.key
         let started = Date()
         var run = Run(
@@ -62,7 +72,7 @@ enum QuickFill {
         guard status == .authorized || status == .limited else {
             run.readable = false
             run.result = "no library access in the widget: status \(status.rawValue)"
-            return false
+            return .notReady
         }
         let day = spec.source.kind == .onThisDay ? now : nil
         let picks: [PHAsset]
@@ -78,11 +88,11 @@ enum QuickFill {
             }
         } catch {
             run.result = "choose failed: \(error)"
-            return false
+            return .notReady
         }
         guard !picks.isEmpty else {
             run.result = (try? store.manifest(key))?.items.isEmpty == false ? "filled elsewhere" : "no photos"
-            return (try? store.manifest(key))?.items.isEmpty == false
+            return (try? store.manifest(key))?.items.isEmpty == false ? .filled : .nothingMatches
         }
         let focus = Library.focusPoints(spec, store: store)
         let showsPlace = spec.look.caption.showsPlace
@@ -130,7 +140,7 @@ enum QuickFill {
         run.photos = items.count
         guard !items.isEmpty else {
             run.result = "no photo on the device could be read"
-            return false
+            return .notReady
         }
         let saved = (try? store.withLock(key) { () -> Bool in
             guard (try? store.manifest(key))?.items.isEmpty ?? true else { return false }
@@ -143,6 +153,6 @@ enum QuickFill {
             items.forEach { store.removeImage($0.file, key: key) }
             run.result = "filled elsewhere"
         }
-        return true
+        return .filled
     }
 }

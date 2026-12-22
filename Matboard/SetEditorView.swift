@@ -67,8 +67,10 @@ struct SetEditorView: View {
                 }
                 if unseen > 0 {
                     Section {
-                        Text("Matboard can't see \(unseen) of these photos yet.")
-                        Button("Share them") {
+                        Text(unseen == 1
+                            ? "1 photo in this set isn't shared with Matboard."
+                            : "\(unseen) photos in this set aren't shared with Matboard.")
+                        Button("Add photos") {
                             presentLimitedLibraryPicker { unseen = SetMerge.unseen(set.items.map(\.assetID)) }
                         }
                     }
