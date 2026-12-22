@@ -139,6 +139,28 @@ enum Library {
         return upright(image)
     }
 
+    /// LoadLocal loads a photo using only what is on the device. When no full-quality copy is
+    /// stored locally, as with iCloud's Optimize Storage, it falls back to the smaller copy Photos
+    /// keeps for browsing. Full is false for that smaller copy.
+    static func loadLocal(_ asset: PHAsset, target: CGSize) async -> (image: CGImage, full: Bool)? {
+        if let image = await loadImage(asset, target: target, network: false) {
+            return (image, true)
+        }
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .fastFormat
+        options.isNetworkAccessAllowed = false
+        options.resizeMode = .fast
+        let image: UIImage? = await withCheckedContinuation { continuation in
+            PHImageManager.default().requestImage(
+                for: asset, targetSize: target, contentMode: .aspectFill, options: options
+            ) { image, _ in
+                continuation.resume(returning: image)
+            }
+        }
+        guard let image, let pixels = upright(image) else { return nil }
+        return (pixels, false)
+    }
+
     /// Upright returns the image's pixels with its orientation applied.
     private static func upright(_ image: UIImage) -> CGImage? {
         if image.imageOrientation == .up, let pixels = image.cgImage { return pixels }
