@@ -26,3 +26,7 @@ xcodebuild -project Matboard.xcodeproj -scheme Matboard -destination 'platform=i
 ```
 
 Simulator builds need no team. The deployment target is iOS 17.
+
+## License
+
+Apache 2.0. See [LICENSE](LICENSE).
