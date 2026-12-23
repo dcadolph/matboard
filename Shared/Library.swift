@@ -170,18 +170,34 @@ enum Library {
         options.deliveryMode = .highQualityFormat
         options.isNetworkAccessAllowed = network
         options.resizeMode = .fast
-        let image: UIImage? = await withCheckedContinuation { continuation in
-            PHImageManager.default().requestImage(
-                for: asset, targetSize: target, contentMode: .aspectFill, options: options
-            ) { image, _ in
-                continuation.resume(returning: image)
-            }
-        }
+        let image = await request(asset, target: target, options: options)
         guard let image else {
             log.notice("photo unavailable: skipping")
             return nil
         }
         return upright(image)
+    }
+
+    /// Request asks Photos for one image, and gives up at once when its task is canceled.
+    private static func request(_ asset: PHAsset, target: CGSize, options: PHImageRequestOptions) async -> UIImage? {
+        let pending = PendingImage()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard pending.start(continuation) else { return }
+                pending.requested(PHImageManager.default().requestImage(
+                    for: asset, targetSize: target, contentMode: .aspectFill, options: options
+                ) { image, _ in
+                    pending.finish(image)
+                })
+            }
+        } onCancel: {
+            pending.cancel()
+        }
+    }
+
+    /// PlaceKey names a location in the place name cache, rounded to about a kilometer.
+    static func placeKey(latitude: Double, longitude: Double) -> String {
+        String(format: "%.2f,%.2f", latitude, longitude)
     }
 
     /// LoadLocal loads a photo using only what is on the device. When no full-quality copy is
@@ -195,13 +211,7 @@ enum Library {
         options.deliveryMode = .fastFormat
         options.isNetworkAccessAllowed = false
         options.resizeMode = .fast
-        let image: UIImage? = await withCheckedContinuation { continuation in
-            PHImageManager.default().requestImage(
-                for: asset, targetSize: target, contentMode: .aspectFill, options: options
-            ) { image, _ in
-                continuation.resume(returning: image)
-            }
-        }
+        let image = await request(asset, target: target, options: options)
         guard let image, let pixels = upright(image) else { return nil }
         return (pixels, false)
     }
@@ -239,6 +249,56 @@ enum Library {
         let file = "\(UUID().uuidString.prefix(12).lowercased()).\(encoded.fileExtension)"
         try encoded.data.write(to: directory.appendingPathComponent(file), options: .atomic)
         return file
+    }
+}
+
+/// PendingImage is one image request that ends exactly once, with its image or by being canceled.
+private final class PendingImage: @unchecked Sendable {
+    /// Lock guards the fields below.
+    private let lock = NSLock()
+    /// Continuation waits for the image until the request ends.
+    private var continuation: CheckedContinuation<UIImage?, Never>?
+    /// RequestID is the request to cancel, once Photos has given one.
+    private var requestID: PHImageRequestID?
+    /// Canceled is true once the task was canceled.
+    private var canceled = false
+
+    /// Start takes the continuation, or ends it and returns false when already canceled.
+    func start(_ continuation: CheckedContinuation<UIImage?, Never>) -> Bool {
+        let begin = lock.withLock {
+            if !canceled { self.continuation = continuation }
+            return !canceled
+        }
+        if !begin { continuation.resume(returning: nil) }
+        return begin
+    }
+
+    /// Requested records the request, canceling it when the task was canceled meanwhile.
+    func requested(_ id: PHImageRequestID) {
+        let stop = lock.withLock {
+            requestID = id
+            return canceled
+        }
+        if stop { PHImageManager.default().cancelImageRequest(id) }
+    }
+
+    /// Finish ends the request with its image. Only the first call counts.
+    func finish(_ image: UIImage?) {
+        let waiting = lock.withLock {
+            defer { continuation = nil }
+            return continuation
+        }
+        waiting?.resume(returning: image)
+    }
+
+    /// Cancel ends the request with no image and tells Photos to stop.
+    func cancel() {
+        let id = lock.withLock {
+            canceled = true
+            return requestID
+        }
+        if let id { PHImageManager.default().cancelImageRequest(id) }
+        finish(nil)
     }
 }
 
