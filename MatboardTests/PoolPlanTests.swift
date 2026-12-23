@@ -124,6 +124,20 @@ final class PoolPlanTests: XCTestCase {
         XCTAssertEqual(PoolPlan.dropOrder(items: items(3), shown: shown, byteCap: 300), [])
     }
 
+    /// TestOverCap checks a full pool of large photos holds fewer of them, dropping the one shown
+    /// longest ago, keeps every photo on screen, and does not add the dropped one's place back.
+    func testOverCap() {
+        let pool = items(PoolPlan.cap, bytes: 256_027)
+        let shown = PoolPlan.Shown(last: [0: 1, 1: 2, 5: 3, 6: 4], current: [0, 6])
+        XCTAssertEqual(PoolPlan.dropOrder(items: pool, shown: shown, byteCap: PoolPlan.poolBytesCap), ["f1"])
+        let left = pool.filter { $0.file != "f1" }
+        XCTAssertLessThanOrEqual(left.reduce(0) { $0 + $1.bytes }, PoolPlan.poolBytesCap)
+        XCTAssertEqual(PoolPlan.room(items: left, freeTotal: PoolPlan.totalBytesCap), 0)
+        let tight = PoolPlan.dropOrder(items: pool, shown: shown, byteCap: 2 * 256_027)
+        XCTAssertEqual(tight.count, PoolPlan.cap - 2)
+        XCTAssertTrue(Set(tight).isDisjoint(with: ["f0", "f6"]))
+    }
+
     /// TestRoom checks how many photos fit under the byte caps.
     func testRoom() {
         XCTAssertEqual(PoolPlan.room(items: [], freeTotal: PoolPlan.totalBytesCap), PoolPlan.cap)
