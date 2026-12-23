@@ -72,19 +72,48 @@ final class PoolPlanTests: XCTestCase {
         let rotation = Rotation.interval(minutes: 60)
         let now = Date(timeIntervalSince1970: 3600 * 1000 + 10)
         let slot = Schedule.slot(at: now, rotation: rotation, calendar: calendar)
-        let tests: [(offsets: [Int], wantLast: [Int: Int], wantCurrent: Set<Int>)] = [
-            ([0], [0: 0, 1: 1, 2: 2, 3: 3], [3]), // Test 0: Four slots into a pool of five.
-            ([0, 1], [0: 0, 1: 1, 2: 2, 3: 3, 4: 4], [3, 4]), // Test 1: Two widgets a step apart.
-            ([-10], [:], []), // Test 2: A start not reached yet.
+        let none = [Int?](repeating: nil, count: 5)
+        let tests: [(starts: [Int], added: [Int?], wantLast: [Int: Int], wantCurrent: Set<Int>)] = [
+            ([0], none, [0: 0, 1: 1, 2: 2, 3: 3], [3]), // Test 0: Four slots into a pool of five.
+            ([0, 1], none, [0: 0, 1: 1, 2: 2, 3: 3, 4: 3], [3, 4]), // Test 1: Two widgets a step apart.
+            ([-10], none, [:], []), // Test 2: A start not reached yet.
+            ([0], [3, 0, 3, nil, nil], [1: 1, 3: 3], [3]), // Test 3: Photos swapped in after their slot came up.
+            ([0], [0, 1, 2, 3, 3], [0: 0, 1: 1, 2: 2, 3: 3], [3]), // Test 4: Photos added as their slot came up.
         ]
         for (testNum, test) in tests.enumerated() {
             let got = PoolPlan.lastShown(
-                count: 5, rotation: rotation, startSlot: slot - 3, offsets: test.offsets, reshuffle: false, now: now,
-                calendar: calendar
+                added: test.added, rotation: rotation, startSlot: slot - 3, offset: 0, starts: test.starts,
+                reshuffle: false, now: now, calendar: calendar
             )
             XCTAssertEqual(got.last, test.wantLast, "test \(testNum)")
             XCTAssertEqual(got.current, test.wantCurrent, "test \(testNum)")
         }
+    }
+
+    /// TestRollSettles checks a pool that has gone round many times stops rolling once its shown
+    /// photos were replaced, and rolls only the photos shown since.
+    func testRollSettles() {
+        let calendar = Calendar(identifier: .gregorian)
+        let rotation = Rotation.interval(minutes: 60)
+        var pool = items(PoolPlan.cap)
+        func roll(at tick: Int) -> Int {
+            let shown = PoolPlan.lastShown(
+                added: pool.map(\.added), rotation: rotation, startSlot: 0, offset: 0, starts: [0], reshuffle: true,
+                now: Date(timeIntervalSince1970: Double(tick) * 3600 + 10), calendar: calendar
+            )
+            let tasks = PoolPlan.tasks(items: pool, goal: .roll, stamp: "s", shown: shown, days: [], room: 0, limit: 99)
+            for case .replace(let file, _) in tasks {
+                guard let index = pool.firstIndex(where: { $0.file == file }) else { continue }
+                pool[index].file += "n"
+                pool[index].added = tick
+            }
+            return tasks.count
+        }
+        XCTAssertEqual(roll(at: 100), PoolPlan.cap - 1)
+        XCTAssertEqual(roll(at: 100), 0)
+        XCTAssertEqual(roll(at: 101), 1)
+        XCTAssertEqual(roll(at: 101), 0)
+        XCTAssertLessThanOrEqual(roll(at: 104), 3)
     }
 
     /// TestDropOrder checks a pool over its cap drops photos shown longest ago and keeps one.

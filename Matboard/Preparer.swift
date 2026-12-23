@@ -58,8 +58,8 @@ final class Preparer {
         let offset = (try? store.state(job.spec.key))?.offset ?? 0
         let starts = job.starts.isEmpty ? [0] : job.starts
         return PoolPlan.lastShown(
-            count: manifest.items.count, rotation: job.spec.rotation, startSlot: manifest.startSlot,
-            offsets: starts.map { $0 + offset }, reshuffle: job.spec.order == .shuffle, now: now, calendar: calendar
+            added: manifest.items.map(\.added), rotation: job.spec.rotation, startSlot: manifest.startSlot,
+            offset: offset, starts: starts, reshuffle: job.spec.order == .shuffle, now: now, calendar: calendar
         )
     }
 
@@ -161,7 +161,8 @@ final class Preparer {
     }
 
     /// Commit applies one finished task to the manifest under the pool lock. A photo whose slot
-    /// changed meanwhile is added at the end if there is room, and dropped otherwise.
+    /// changed meanwhile is added at the end if there is room, and dropped otherwise. A new photo
+    /// records the tick it took its place, and a photo drawn again keeps the one it had.
     private func commit(_ task: PoolPlan.Task, item: PoolItem?, spec: PoolSpec, now: Date) throws {
         let key = spec.key
         var discard: [String] = []
@@ -176,7 +177,11 @@ final class Preparer {
             case .drop(let file):
                 manifest.items.removeAll { $0.file == file }
             case .append, .redraw, .replace:
-                guard let item else { return }
+                guard var item else { return }
+                item.added = Schedule.progress(
+                    now: Date(), rotation: spec.rotation, offset: (try? store.state(key))?.offset ?? 0,
+                    startSlot: manifest.startSlot, calendar: calendar
+                )
                 let replacing: String? = {
                     switch task {
                     case .redraw(let file), .replace(let file, _): return file
@@ -189,6 +194,7 @@ final class Preparer {
                         discard.append(item.file)
                     } else {
                         discard.append(manifest.items[index].file)
+                        if case .redraw = task { item.added = manifest.items[index].added }
                         manifest.items[index] = item
                     }
                 } else if manifest.items.contains(where: { $0.assetID == item.assetID }) || manifest.items.count >= PoolPlan.cap {

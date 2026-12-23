@@ -55,10 +55,10 @@ enum PoolPlan {
         }
     }
 
-    /// Shown is what a pool's widgets have shown: the last step each position came up, and the
-    /// positions on screen now.
+    /// Shown is what a pool's widgets have shown: the last tick each photo came up, by position,
+    /// and the positions on screen now.
     struct Shown: Equatable, Sendable {
-        /// Last maps a position to the step it last came up.
+        /// Last maps a position to the tick it last came up.
         var last: [Int: Int]
         /// Current holds the positions some widget shows now.
         var current: Set<Int>
@@ -80,26 +80,31 @@ enum PoolPlan {
         return sizes.max { $0.width * $0.height < $1.width * $1.height } ?? metrics.pixelSize(for: .small)
     }
 
-    /// LastShown works out which positions have come up and when, across every widget reading
-    /// the pool. Offsets holds each widget's pool offset plus its start.
+    /// LastShown works out which photos have come up and when, across every widget reading the
+    /// pool. Added holds the tick each position's photo took its place, and a showing before
+    /// that belonged to an earlier photo. Offset is the pool's own offset, and starts are the
+    /// widgets' hidden starts. Ticks are the pool's progress without any start.
     static func lastShown(
-        count: Int, rotation: Rotation, startSlot: Int, offsets: [Int], reshuffle: Bool, now: Date,
+        added: [Int?], rotation: Rotation, startSlot: Int, offset: Int, starts: [Int], reshuffle: Bool, now: Date,
         calendar: Calendar
     ) -> Shown {
+        let count = added.count
         guard count > 0 else { return .none }
         let slot = Schedule.slot(at: now, rotation: rotation, calendar: calendar)
+        let tick = slot + offset - startSlot
         var shown = Shown.none
-        for offset in offsets {
-            let step = slot + offset - startSlot
+        for start in starts {
+            let step = tick + start
             guard step >= 0 else { continue }
             var seen = Set<Int>()
             for back in 0..<min(2 * count, step + 1) {
                 let position = Schedule.index(
-                    slot: slot - back, offset: offset, startSlot: startSlot, count: count, reshuffle: reshuffle
+                    slot: slot - back, offset: offset + start, startSlot: startSlot, count: count, reshuffle: reshuffle
                 )
                 if back == 0 { shown.current.insert(position) }
                 guard seen.insert(position).inserted else { continue }
-                shown.last[position] = max(shown.last[position] ?? Int.min, step - back)
+                if let placed = added[position], tick - back < placed { continue }
+                shown.last[position] = max(shown.last[position] ?? Int.min, tick - back)
             }
         }
         return shown

@@ -220,6 +220,9 @@ struct PoolItem: Codable, Hashable, Sendable {
     var stamp: String
     /// Bytes is the image file's size.
     var bytes: Int
+    /// Added is the pool tick when the photo took its place, so showings of the photo it replaced
+    /// do not count as its own. It is nil for photos prepared before ticks were kept.
+    var added: Int? = nil
 }
 
 /// PoolManifest lists a pool's prepared photos.
