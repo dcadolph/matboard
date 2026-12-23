@@ -224,6 +224,9 @@ enum Background {
     static let refreshID = "com.dcadolph.matboard.refresh"
     /// ProcessingID names the redraw task.
     static let processingID = "com.dcadolph.matboard.redraw"
+    /// RedrawGap is how long after a finished redraw the next one may start. iOS would otherwise
+    /// run it again every half hour all night.
+    static let redrawGap: TimeInterval = 6 * 60 * 60
     /// FallbackMetrics sizes photos before the app has ever recorded its screen.
     static let fallbackMetrics = DeviceMetrics(width: 393, height: 852, scale: 3, isPad: false)
 
@@ -254,13 +257,17 @@ enum Background {
         }
     }
 
-    /// Schedule asks iOS for the next top-up and the next redraw.
-    static func schedule() {
+    /// Schedule asks iOS for the next top-up and the next redraw. RedrawGap holds the redraw back
+    /// after a finished one, and is zero when work may be left over.
+    static func schedule(redrawGap: TimeInterval = 0) {
         let refresh = BGAppRefreshTaskRequest(identifier: refreshID)
         refresh.earliestBeginDate = Date(timeIntervalSinceNow: 2 * 60 * 60)
         let processing = BGProcessingTaskRequest(identifier: processingID)
         processing.requiresExternalPower = true
         processing.requiresNetworkConnectivity = false
+        if redrawGap > 0 {
+            processing.earliestBeginDate = Date(timeIntervalSinceNow: redrawGap)
+        }
         for request in [refresh, processing] as [BGTaskRequest] {
             do {
                 try BGTaskScheduler.shared.submit(request)
@@ -282,6 +289,9 @@ enum Background {
         }
         Task {
             let tasks = await work.value
+            if kind == "processing", !expired.value {
+                schedule(redrawGap: redrawGap)
+            }
             Store.shared.appendDiagnostic(
                 Run(date: started, kind: kind, tasks: tasks, seconds: Date().timeIntervalSince(started), expired: expired.value),
                 log: "background"
