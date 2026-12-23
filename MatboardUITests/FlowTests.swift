@@ -1,7 +1,7 @@
 import XCTest
 
-/// FlowTests drive the app the way a person would: grant photo access, build a set, and look
-/// at each screen. Screenshots are attached to the result for review.
+/// FlowTests drive the app the way a person would: grant photo access, look at each screen, and
+/// build a set. Screenshots are attached to the result for review.
 final class FlowTests: XCTestCase {
     /// Snap attaches a screenshot of the app under name.
     private func snap(_ app: XCUIApplication, _ name: String) {
@@ -69,8 +69,60 @@ final class FlowTests: XCTestCase {
         visible?.tap()
     }
 
-    /// TestFirstRunAndSet walks the first-run cards, grants access, then makes a two-photo set.
-    func testFirstRunAndSet() {
+    /// KeptLine finds the line under the Keep switch that starts with text.
+    private func keptLine(_ app: XCUIApplication, _ text: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
+    }
+
+    /// FlipKeep scrolls to the Keep switch and taps the switch itself, not its label.
+    private func flipKeep(_ app: XCUIApplication) {
+        let keep = app.switches.firstMatch
+        for _ in 0..<4 where !keep.isHittable { app.swipeUp() }
+        XCTAssertTrue(keep.waitForExistence(timeout: 3))
+        keep.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    }
+
+    /// CheckKeepOff turns Keep off in the saved set and checks that a swipe down and Save both ask
+    /// first, and that Cancel leaves the copies in place.
+    private func checkKeepOff(_ app: XCUIApplication) {
+        app.staticTexts["Trips"].tap()
+        XCTAssertTrue(app.navigationBars["Trips"].waitForExistence(timeout: 5))
+        flipKeep(app)
+        let bar = app.navigationBars["Trips"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        bar.press(forDuration: 0.1, thenDragTo: bar.withOffset(CGVector(dx: 0, dy: 600)))
+        XCTAssertTrue(app.alerts["Discard changes?"].waitForExistence(timeout: 5))
+        snap(app, "7b-discard")
+        app.alerts.buttons["Keep Editing"].tap()
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.alerts["Remove 2 kept copies?"].waitForExistence(timeout: 5))
+        snap(app, "7c-remove-copies")
+        app.alerts.buttons["Cancel"].tap()
+        app.navigationBars["Trips"].buttons["Cancel"].tap()
+        app.staticTexts["Trips"].tap()
+        XCTAssertTrue(app.navigationBars["Trips"].waitForExistence(timeout: 5))
+        for _ in 0..<4 where !app.switches.firstMatch.isHittable { app.swipeUp() }
+        XCTAssertTrue(keptLine(app, "2 photos kept").waitForExistence(timeout: 5))
+        app.navigationBars["Trips"].buttons["Cancel"].tap()
+    }
+
+    /// CheckStorage opens Storage from the line on the Widgets tab, and the Kept set from there.
+    private func checkStorage(_ app: XCUIApplication) {
+        app.tabBars.buttons["Widgets"].tap()
+        let line = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Matboard is using'")).firstMatch
+        XCTAssertTrue(line.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(line.frame.height, 44)
+        line.tap()
+        XCTAssertTrue(app.navigationBars["Storage"].waitForExistence(timeout: 5))
+        snap(app, "7d-storage")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Trips'")).firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Trips"].waitForExistence(timeout: 5))
+        app.navigationBars["Trips"].buttons["Cancel"].tap()
+        app.navigationBars["Storage"].buttons.firstMatch.tap()
+    }
+
+    /// TestFirstRun walks the first-run cards, grants access, and looks at the tabs. On a fresh
+    /// simulator it runs before TestKeptSet, which needs the access.
+    func testFirstRun() {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-first-run"]
         app.launch()
@@ -105,6 +157,24 @@ final class FlowTests: XCTestCase {
         app.buttons["Done"].tap()
         XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 5))
 
+        app.tabBars.buttons["Presets"].tap()
+        snap(app, "8-presets-empty")
+        app.buttons["New preset"].tap()
+        app.buttons["Cancel"].tap()
+
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Your photos, framed."].exists)
+    }
+
+    /// TestKeptSet makes a two-photo set, keeps it, and checks what asks before copies go.
+    func testKeptSet() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-seenFirstRun", "YES", "--reset-sets"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 10))
         app.tabBars.buttons["Sets"].tap()
         snap(app, "6-sets-empty")
         app.buttons["New set"].tap()
@@ -131,19 +201,13 @@ final class FlowTests: XCTestCase {
         snap(app, "6c-undo-banner")
         app.buttons["Undo"].tap()
         XCTAssertTrue(app.staticTexts["2 photos"].waitForExistence(timeout: 3))
+        flipKeep(app)
+        XCTAssertTrue(keptLine(app, "2 photos kept").waitForExistence(timeout: 20))
+        snap(app, "6d-kept")
         app.buttons["Save"].tap()
         XCTAssertTrue(app.staticTexts["Trips"].waitForExistence(timeout: 5))
         snap(app, "7-sets")
-
-        app.tabBars.buttons["Presets"].tap()
-        snap(app, "8-presets-empty")
-        app.buttons["New preset"].tap()
-        app.buttons["Cancel"].tap()
-
-        app.terminate()
-        app.launchArguments = []
-        app.launch()
-        XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.staticTexts["Your photos, framed."].exists)
+        checkKeepOff(app)
+        checkStorage(app)
     }
 }

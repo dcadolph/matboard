@@ -107,6 +107,25 @@ final class KeptTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: lock.path))
     }
 
+    /// TestStorageReport checks the Storage page adds up to the total, lists only Kept sets with the
+    /// largest first, and counts only photos that have a copy.
+    func testStorageReport() throws {
+        let store = makeStore()
+        let sets = [set(["a"], keep: true), set(["a", "b", "missing"], keep: true), set(["b"], keep: false)]
+        try store.saveSets(sets)
+        try store.addKept(photo("a"), data: Data(count: 1_000))
+        try store.addKept(photo("b"), data: Data(count: 5_000))
+        let report = StorageReport(store: store, sets: sets)
+        XCTAssertEqual(report.widgetBytes + report.keptBytes, store.bytes())
+        XCTAssertEqual(report.rows.map(\.id), [sets[1].id, sets[0].id])
+        XCTAssertEqual(report.rows.map(\.photos), [2, 1])
+        XCTAssertGreaterThanOrEqual(report.rows[0].bytes, 6_000)
+        XCTAssertGreaterThanOrEqual(report.rows[1].bytes, 1_000)
+        XCTAssertGreaterThan(report.rows[0].bytes, report.rows[1].bytes)
+        XCTAssertLessThanOrEqual(report.rows[0].bytes, report.keptBytes)
+        XCTAssertEqual(StorageReport(store: makeStore(), sets: []).rows, [])
+    }
+
     /// TestOldSets checks sets saved before Keep existed load as Live.
     func testOldSets() throws {
         let store = makeStore()

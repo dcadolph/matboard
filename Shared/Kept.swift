@@ -109,6 +109,15 @@ extension Store {
         }
     }
 
+    /// KeptBytes returns the disk space the copies of the given photos use, measured the same way
+    /// as the totals.
+    func keptBytes(_ ids: Set<String>) -> Int {
+        ((try? kept()) ?? [:]).values.filter { ids.contains($0.assetID) }.reduce(0) { total, photo in
+            let values = try? keptURL(photo).resourceValues(forKeys: [.totalFileAllocatedSizeKey])
+            return total + (values?.totalFileAllocatedSize ?? 0)
+        }
+    }
+
     /// KeptBytes returns the disk space kept copies use.
     func keptBytes() -> Int { Self.bytes(in: keptDirectory) }
 

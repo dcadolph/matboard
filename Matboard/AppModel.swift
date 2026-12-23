@@ -143,10 +143,7 @@ final class AppModel: ObservableObject {
     /// UsageText is the disk line at the bottom of the Widgets tab.
     var usageText: String? {
         guard let usedBytes else { return nil }
-        let formatter = ByteCountFormatter()
-        formatter.countStyle = .file
-        formatter.allowedUnits = [.useKB, .useMB]
-        return "Matboard is using \(formatter.string(fromByteCount: Int64(usedBytes)))."
+        return "Matboard is using \(byteText(usedBytes))."
     }
 
     /// Refresh lists the widgets and prepares any pool that needs it.
@@ -346,25 +343,53 @@ final class AppModel: ObservableObject {
         return "This source sees only the photos you shared with Matboard. Allow full access to use all of them."
     }
 
-    /// SaveSet adds or replaces a set and refreshes the widgets that use it.
-    func saveSet(_ set: PhotoSet) {
+    /// SaveSet adds or replaces a set and refreshes the widgets that use it. Made holds photos the
+    /// editor copied. Copies the saved sets no longer use are deleted, and the refresh makes any
+    /// still missing.
+    func saveSet(_ set: PhotoSet, made: Set<String> = []) {
+        let before = PhotoSet.keptIDs(sets.filter { $0.id == set.id }).union(made)
         if let index = sets.firstIndex(where: { $0.id == set.id }) {
             sets[index] = set
         } else {
             sets.append(set)
         }
-        persistSets(changed: set.id)
+        persistSets(changed: set.id, unkept: before.subtracting(PhotoSet.keptIDs([set])))
     }
 
-    /// DeleteSet removes a set.
+    /// SavingLoss works out what saving a set would delete for good.
+    func savingLoss(_ set: PhotoSet, made: Set<String>) -> KeepLoss {
+        KeepLoss.saving(
+            set, over: sets.first { $0.id == set.id }, others: sets.filter { $0.id != set.id }, copies: copied(),
+            made: made, certain: Library.whole, inLibrary: inLibrary
+        )
+    }
+
+    /// DeletingLoss works out what deleting a set would delete for good.
+    func deletingLoss(_ set: PhotoSet) -> KeepLoss {
+        KeepLoss.deleting(
+            set, others: sets.filter { $0.id != set.id }, copies: copied(), certain: Library.whole,
+            inLibrary: inLibrary
+        )
+    }
+
+    /// Copied returns the photos that have a kept copy.
+    func copied() -> Set<String> { Set(((try? store.kept()) ?? [:]).keys) }
+
+    /// InLibrary returns which photos the library has, hidden ones included.
+    func inLibrary(_ ids: Set<String>) -> Set<String> {
+        Library.readable ? Library.present(Array(ids), keepHidden: true) : []
+    }
+
+    /// DeleteSet removes a set and the copies only it used.
     func deleteSet(_ set: PhotoSet) {
         sets.removeAll { $0.id == set.id }
-        persistSets(changed: nil)
+        persistSets(changed: nil, unkept: PhotoSet.keptIDs([set]))
     }
 
-    /// PersistSets writes the sets. A changed set's pools drop photos no longer in it, and the
-    /// refresh that follows fills them again.
-    private func persistSets(changed: UUID?) {
+    /// PersistSets writes the sets, then deletes the copies in unkept that no saved set uses. The
+    /// store checks the sets on disk, so a failed write never costs a copy. A changed set's pools
+    /// drop photos no longer in it, and the refresh that follows fills them again.
+    private func persistSets(changed: UUID?, unkept: Set<String>) {
         do {
             try store.saveSets(sets)
         } catch {
@@ -372,6 +397,12 @@ final class AppModel: ObservableObject {
         }
         if let changed, let set = sets.first(where: { $0.id == changed }) {
             pruneSetPools(set)
+        }
+        do {
+            try store.removeKept(unkept)
+            try store.confirmKept()
+        } catch {
+            log.error("kept copies not updated: \(String(describing: error), privacy: .public)")
         }
         refresh()
     }

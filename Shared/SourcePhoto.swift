@@ -93,6 +93,9 @@ extension Library {
         return status == .authorized || status == .limited
     }
 
+    /// Whole reports whether Matboard sees the whole library, so a photo it cannot find is deleted.
+    static var whole: Bool { PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized }
+
     /// Copies returns the kept copies a pool draws from, by asset identifier. It is empty for
     /// anything but a Kept set, and throws when the copies cannot be listed.
     static func copies(_ spec: PoolSpec, store: Store) throws -> [String: KeptPhoto] {

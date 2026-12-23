@@ -29,6 +29,8 @@ struct WidgetsTab: View {
     @State private var selected: WidgetRow?
     /// ShowingWatchNote opens the note about Apple Watch and the Lock Screen.
     @State private var showingWatchNote = false
+    /// ShowingStorage opens the Storage page.
+    @State private var showingStorage = false
 
     var body: some View {
         NavigationStack {
@@ -39,9 +41,11 @@ struct WidgetsTab: View {
                 } else {
                     widgetSection
                 }
+                usageSection
             }
             .navigationTitle("Widgets")
             .refreshable { await model.refreshAndWait() }
+            .navigationDestination(isPresented: $showingStorage) { StorageView() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) { helpMenu }
             }
@@ -138,9 +142,31 @@ struct WidgetsTab: View {
             }
         } header: {
             Text("Your widgets")
-        } footer: {
-            if let usage = model.usageText {
-                Text(usage)
+        }
+    }
+
+    /// UsageSection is the gray line that says how much space Matboard uses and opens Storage.
+    @ViewBuilder
+    private var usageSection: some View {
+        if let usage = model.usageText {
+            Section {
+                Button {
+                    showingStorage = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(usage)
+                        Image(systemName: "chevron.right")
+                            .imageScale(.small)
+                            .accessibilityHidden(true)
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             }
         }
     }
@@ -270,6 +296,8 @@ struct SetsTab: View {
     @EnvironmentObject private var model: AppModel
     /// Editing is the set open in the editor.
     @State private var editing: PhotoSet?
+    /// Deleting is the set waiting for a yes, because photos would be lost with it.
+    @State private var deleting: PhotoSet?
 
     var body: some View {
         NavigationStack {
@@ -293,7 +321,13 @@ struct SetsTab: View {
                     .tint(.primary)
                 }
                 .onDelete { offsets in
-                    offsets.map { model.sets[$0] }.forEach(model.deleteSet)
+                    for set in offsets.map({ model.sets[$0] }) {
+                        if model.deletingLoss(set).deleteWarning == nil {
+                            model.deleteSet(set)
+                        } else {
+                            deleting = set
+                        }
+                    }
                 }
                 Button {
                     if model.status == .notDetermined { model.requestAccess() }
@@ -306,6 +340,15 @@ struct SetsTab: View {
             .sheet(item: $editing) { set in
                 SetEditorView(set: set)
                     .environmentObject(model)
+            }
+            .alert(
+                "Delete this set?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                presenting: deleting
+            ) { set in
+                Button("Delete", role: .destructive) { model.deleteSet(set) }
+                Button("Cancel", role: .cancel) {}
+            } message: { set in
+                Text(model.deletingLoss(set).deleteWarning?.message ?? "")
             }
         }
     }
