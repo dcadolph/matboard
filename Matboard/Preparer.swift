@@ -232,7 +232,9 @@ final class Preparer {
 
     /// PlaceName returns a short place name for a location, from the cache when it can.
     private func placeName(for location: CLLocation, cache: inout [String: String]) async -> String? {
-        let key = String(format: "%.2f,%.2f", location.coordinate.latitude, location.coordinate.longitude)
+        let key = Library.placeKey(
+            latitude: location.coordinate.latitude, longitude: location.coordinate.longitude
+        )
         if let known = cache[key] { return known }
         guard !geocodingStopped else { return nil }
         do {

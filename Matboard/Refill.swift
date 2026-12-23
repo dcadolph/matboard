@@ -184,12 +184,19 @@ final class Refill {
         store.appendDiagnostic(Usage(date: Date(), totalBytes: store.bytes(), pools: pools), log: "usage")
     }
 
-    /// Background runs a pass outside the app's own screen, from a background task. It reads
-    /// the widgets itself and returns how many tasks it finished.
+    /// Background runs a pass outside the app's own screen, from a background task, then copies
+    /// photos Kept sets still lack. It returns how many tasks the pass finished.
     func background(budget: Int?) async -> Int {
-        let store = Store.shared
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         guard status == .authorized || status == .limited else { return 0 }
+        let finished = await widgetPass(budget: budget)
+        await Keeper(store: .shared).keepMissing(limit: budget)
+        return finished
+    }
+
+    /// WidgetPass reads the widgets on the Home Screen itself and prepares their pools.
+    private func widgetPass(budget: Int?) async -> Int {
+        let store = Store.shared
         let configurations: [WidgetInfo]
         do {
             configurations = try await withCheckedThrowingContinuation { continuation in

@@ -71,6 +71,8 @@ final class AppModel: ObservableObject {
     private var rerun = false
     /// Priority names the pool a widget's tap asked to prepare first.
     private var priority: String?
+    /// Keeping copies photos for Kept sets, so only one run goes at a time.
+    private var keeping: Task<Void, Never>?
     /// Watcher passes photo library changes in while the app runs.
     private var watcher: LibraryWatcher?
 
@@ -219,6 +221,7 @@ final class AppModel: ObservableObject {
             WidgetCenter.shared.reloadAllTimelines()
             return
         }
+        keepMissing()
         let jobs = Refill.jobs(resolved)
         let preparer = Preparer(store: store, calendar: calendar, metrics: metrics)
         let first = priority
@@ -233,6 +236,17 @@ final class AppModel: ObservableObject {
         busy = nil
         usedBytes = store.bytes()
         WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    /// KeepMissing copies the photos Kept sets still lack, beside the pass so a slow download never
+    /// holds up the widgets.
+    private func keepMissing() {
+        guard keeping == nil else { return }
+        keeping = Task {
+            let outcome = await Keeper(store: store).keepMissing()
+            keeping = nil
+            if !outcome.made.isEmpty { usedBytes = store.bytes() }
+        }
     }
 
     /// PoolChanged updates the rows that read a pool after work on it.

@@ -19,7 +19,7 @@ enum ImageFile {
     }
 
     /// Encode returns the image as HEIC, falling back to JPEG, or nil when neither works.
-    static func encode(_ image: CGImage) -> Encoded? {
+    static func encode(_ image: CGImage, heicQuality: Double = heicQuality) -> Encoded? {
         if let data = encode(image, type: .heic, quality: heicQuality) {
             return Encoded(data: data, fileExtension: "heic")
         }

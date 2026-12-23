@@ -10,6 +10,7 @@ struct MatboardApp: App {
 
     init() {
         Background.register()
+        Keeper(store: .shared).cleanUp()
         if ProcessInfo.processInfo.arguments.contains(RootView.resetArgument) {
             UserDefaults.standard.removeObject(forKey: RootView.seenKey)
         }
