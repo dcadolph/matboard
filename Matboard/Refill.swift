@@ -187,9 +187,8 @@ final class Refill {
     /// Background runs a pass outside the app's own screen, from a background task, then copies
     /// photos Kept sets still lack. It returns how many tasks the pass finished.
     func background(budget: Int?) async -> Int {
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard status == .authorized || status == .limited else { return 0 }
         let finished = await widgetPass(budget: budget)
+        guard Library.readable else { return finished }
         await Keeper(store: .shared).keepMissing(limit: budget)
         return finished
     }
@@ -213,6 +212,8 @@ final class Refill {
             guard let intent = info.widgetConfigurationIntent(of: PhotoWidgetIntent.self),
                   case .ready(let spec) = intent.resolve(family: family, store: store, calendar: calendar)
             else { continue }
+            let copies = (try? Library.copies(spec, store: store)) ?? [:]
+            guard Library.readable || !copies.isEmpty else { continue }
             widgets.append((family, spec, intent.start ?? 0))
         }
         let jobs = Self.jobs(widgets)

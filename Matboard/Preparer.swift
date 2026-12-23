@@ -99,27 +99,27 @@ final class Preparer {
                 store.removeImage(file, key: key)
                 continue
             }
-            let asset: PHAsset?
+            let photo: SourcePhoto?
             if case .redraw(let file) = task {
                 let old = (try? store.manifest(key))?.items.first { $0.file == file }
-                asset = old.flatMap { Library.asset($0.assetID) }
+                photo = old.flatMap { Library.photo($0.assetID, spec: spec, store: store) }
             } else {
-                asset = fresh[task.day ?? ""]?.popLast()
+                photo = fresh[task.day ?? ""]?.popLast()
             }
-            guard let asset,
-                  let source = await Library.loadImage(asset, target: target, network: true),
+            guard let photo,
+                  let source = await Library.load(photo, target: target, store: store),
                   let encoded = Library.draw(
-                      source, target: target, look: spec.look, focusPoint: focus[asset.localIdentifier]
+                      source, target: target, look: spec.look, focusPoint: focus[photo.id]
                   )
             else { continue }
             let file = try Library.write(encoded, key: key, store: store)
-            var place: String?
-            if spec.look.caption.showsPlace, let location = asset.location {
+            var place = photo.place
+            if place == nil, spec.look.caption.showsPlace, let location = photo.location {
                 place = await placeName(for: location, cache: &places)
             }
             let item = PoolItem(
-                assetID: asset.localIdentifier, file: file, date: asset.creationDate, place: place,
-                dayKey: task.day ?? (try? store.manifest(key))?.items.first { $0.assetID == asset.localIdentifier }?.dayKey,
+                assetID: photo.id, file: file, date: photo.date, place: place,
+                dayKey: task.day ?? (try? store.manifest(key))?.items.first { $0.assetID == photo.id }?.dayKey,
                 stamp: stamp, bytes: encoded.data.count
             )
             try commit(task, item: item, spec: spec, now: now)
@@ -134,7 +134,7 @@ final class Preparer {
 
     /// ChooseNew picks the new photos tasks need, grouped by On This Day day, and saves the
     /// history so later work does not pick them again.
-    private func chooseNew(for tasks: [PoolPlan.Task], spec: PoolSpec, now: Date) throws -> [String: [PHAsset]] {
+    private func chooseNew(for tasks: [PoolPlan.Task], spec: PoolSpec, now: Date) throws -> [String: [SourcePhoto]] {
         var wanted: [String: Int] = [:]
         for task in tasks where task.needsNewPhoto {
             wanted[task.day ?? "", default: 0] += 1
@@ -147,7 +147,7 @@ final class Preparer {
         return try store.withLock(spec.key) {
             var history = (try? store.history(spec.key)) ?? .empty
             let exclude = Set(((try? store.manifest(spec.key))?.items ?? []).map(\.assetID))
-            var chosen: [String: [PHAsset]] = [:]
+            var chosen: [String: [SourcePhoto]] = [:]
             for (day, count) in wanted {
                 let date = day.isEmpty ? nil : window[day]
                 if !day.isEmpty, date == nil { continue }

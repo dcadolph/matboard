@@ -81,12 +81,14 @@ struct PhotoProvider: AppIntentTimelineProvider {
             ([PhotoEntry(date: now, photo: nil, message: text, link: link)],
              retry ? .after(now.addingTimeInterval(Self.retry)) : .never)
         }
-        guard let access = try? store.access(), access.granted else { return message(Self.needsAccess) }
+        let granted = (try? store.access())?.granted ?? false
         let spec: PoolSpec
         switch configuration.resolve(family: family, store: store, calendar: calendar) {
-        case .incomplete(let text): return message(text)
+        case .incomplete(let text): return message(granted ? text : Self.needsAccess)
         case .ready(let ready): spec = ready
         }
+        let copies = (try? Library.copies(spec, store: store)) ?? [:]
+        guard granted || !copies.isEmpty else { return message(Self.needsAccess) }
         let key = spec.key
         var manifest = try? store.manifest(key)
         if mayPrepare, manifest?.items.isEmpty == false {

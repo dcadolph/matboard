@@ -69,13 +69,14 @@ enum QuickFill {
         }
         run.peakBytes = run.startBytes
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard status == .authorized || status == .limited else {
+        let copies = (try? Library.copies(spec, store: store)) ?? [:]
+        guard status == .authorized || status == .limited || !copies.isEmpty else {
             run.readable = false
             run.result = "no library access in the widget: status \(status.rawValue)"
             return .notReady
         }
         let day = spec.source.kind == .onThisDay ? now : nil
-        let picks: [PHAsset]
+        let picks: [SourcePhoto]
         do {
             picks = try store.withLock(key) {
                 guard (try? store.manifest(key))?.items.isEmpty ?? true else { return [] }
@@ -99,17 +100,17 @@ enum QuickFill {
         let dayKey = day.map { OnThisDay.dayKey($0, calendar: calendar) }
         let floor = Int((Double(min(target.width, target.height)) * floorShare).rounded(.up))
         var items: [PoolItem] = []
-        var best: (asset: PHAsset, loaded: (image: CGImage, full: Bool))?
-        func add(_ asset: PHAsset, _ loaded: (image: CGImage, full: Bool)) -> Bool {
+        var best: (photo: SourcePhoto, loaded: (image: CGImage, full: Bool))?
+        func add(_ photo: SourcePhoto, _ loaded: (image: CGImage, full: Bool)) -> Bool {
             guard let encoded = Library.draw(
-                      loaded.image, target: target, look: spec.look, focusPoint: focus[asset.localIdentifier]
+                      loaded.image, target: target, look: spec.look, focusPoint: focus[photo.id]
                   ),
                   let file = try? Library.write(encoded, key: key, store: store)
             else { return true }
             items.append(PoolItem(
-                assetID: asset.localIdentifier, file: file, date: asset.creationDate, place: nil, dayKey: dayKey,
-                stamp: PoolPlan.stamp(target: target, quick: showsPlace || !loaded.full), bytes: encoded.data.count,
-                added: 0
+                assetID: photo.id, file: file, date: photo.date, place: photo.place, dayKey: dayKey,
+                stamp: PoolPlan.stamp(target: target, quick: (showsPlace && photo.place == nil) || !loaded.full),
+                bytes: encoded.data.count, added: 0
             ))
             let side = min(loaded.image.width, loaded.image.height)
             run.smallestSide = run.smallestSide == 0 ? side : min(run.smallestSide, side)
@@ -123,20 +124,20 @@ enum QuickFill {
             }
             return true
         }
-        for asset in picks where items.count < perCall {
-            guard let loaded = await Library.loadLocal(asset, target: target) else { continue }
+        for photo in picks where items.count < perCall {
+            guard let loaded = await Library.loadLocal(photo, target: target, store: store) else { continue }
             let side = min(loaded.image.width, loaded.image.height)
             if !loaded.full, side < floor {
                 run.belowFloor += 1
                 if side > best.map({ min($0.loaded.image.width, $0.loaded.image.height) }) ?? 0 {
-                    best = (asset, loaded)
+                    best = (photo, loaded)
                 }
                 continue
             }
-            guard add(asset, loaded) else { break }
+            guard add(photo, loaded) else { break }
         }
         if items.isEmpty, let best {
-            _ = add(best.asset, best.loaded)
+            _ = add(best.photo, best.loaded)
         }
         run.photos = items.count
         guard !items.isEmpty else {

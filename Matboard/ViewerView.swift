@@ -17,6 +17,8 @@ struct ViewerView: View {
     @State private var image: UIImage?
     /// Favorite mirrors the photo's favorite flag in Photos.
     @State private var favorite = false
+    /// InLibrary is false for a photo only Matboard still has, which cannot be a favorite.
+    @State private var inLibrary = true
 
     var body: some View {
         ZStack {
@@ -45,12 +47,14 @@ struct ViewerView: View {
         }
         .overlay(alignment: .bottom) {
             HStack(spacing: 28) {
-                Button {
-                    toggleFavorite()
-                } label: {
-                    Image(systemName: favorite ? "heart.fill" : "heart")
+                if inLibrary {
+                    Button {
+                        toggleFavorite()
+                    } label: {
+                        Image(systemName: favorite ? "heart.fill" : "heart")
+                    }
+                    .accessibilityLabel(favorite ? "Remove from Favorites" : "Add to Favorites")
                 }
-                .accessibilityLabel(favorite ? "Remove from Favorites" : "Add to Favorites")
                 if let image {
                     let picture = Image(uiImage: image)
                     ShareLink(item: picture, preview: SharePreview("Photo", image: picture)) {
@@ -82,7 +86,9 @@ struct ViewerView: View {
     /// Show loads one photo and its favorite flag.
     private func show(assetID: String) async {
         image = nil
-        favorite = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject?.isFavorite ?? false
+        let asset = Library.readable ? Library.asset(assetID) : nil
+        favorite = asset?.isFavorite ?? false
+        inLibrary = asset != nil
         let screen = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen
         let side = max(screen?.bounds.width ?? 430, screen?.bounds.height ?? 932) * (screen?.scale ?? 3)
         image = await PhotoLoader.image(assetID: assetID, side: side)

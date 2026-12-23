@@ -22,9 +22,9 @@ enum Library {
     static func choose(
         _ spec: PoolSpec, count: Int, day: Date?, history: inout History, exclude: Set<String>, store: Store,
         calendar: Calendar
-    ) throws -> [PHAsset] {
+    ) throws -> [SourcePhoto] {
         guard count > 0 else { return [] }
-        let assets: PHFetchResult<PHAsset>
+        let source: Candidates
         if let day {
             let intervals = OnThisDay.intervals(for: day, yearsBack: OnThisDay.yearsBack, calendar: calendar)
             guard !intervals.isEmpty else { return [] }
@@ -35,51 +35,49 @@ enum Library {
             options.predicate = NSCompoundPredicate(
                 andPredicateWithSubpredicates: [options.predicate, range].compactMap { $0 }
             )
-            assets = PHAsset.fetchAssets(with: options)
+            source = Candidates(PHAsset.fetchAssets(with: options))
         } else {
-            assets = try fetch(spec, store: store)
+            source = try fetch(spec, store: store)
         }
         let orientation = spec.source.kind == .handPicked ? .all : spec.filter.orientation
         var rng = SystemRandomNumberGenerator()
         let result = Selection.pick(
-            count: assets.count,
+            count: source.count,
             limit: count,
             order: spec.order,
             history: history,
-            id: { assets.object(at: $0).localIdentifier },
+            id: { source.photo($0).id },
             eligible: { position in
-                let asset = assets.object(at: position)
-                guard !exclude.contains(asset.localIdentifier) else { return false }
+                let photo = source.photo(position)
+                guard !exclude.contains(photo.id) else { return false }
                 switch orientation {
                 case .all: return true
-                case .landscape: return asset.pixelWidth > asset.pixelHeight
-                case .portrait: return asset.pixelHeight > asset.pixelWidth
+                case .landscape: return photo.width > photo.height
+                case .portrait: return photo.height > photo.width
                 }
             },
             rng: &rng
         )
         history = result.history
-        return result.positions.map { assets.object(at: $0) }
+        return result.positions.map(source.photo)
     }
 
     /// Fetch returns the source's photos, newest first.
-    static func fetch(_ spec: PoolSpec, store: Store) throws -> PHFetchResult<PHAsset> {
+    static func fetch(_ spec: PoolSpec, store: Store) throws -> Candidates {
         switch spec.source.kind {
         case .library, .onThisDay:
-            return PHAsset.fetchAssets(with: fetchOptions(spec.filter))
+            return Candidates(PHAsset.fetchAssets(with: fetchOptions(spec.filter)))
         case .album:
             let albums = PHAssetCollection.fetchAssetCollections(
                 withLocalIdentifiers: [spec.source.collectionID], options: nil
             )
             guard let album = albums.firstObject else { throw PrepareError.missingAlbum }
-            return PHAsset.fetchAssets(in: album, options: fetchOptions(spec.filter))
+            return Candidates(PHAsset.fetchAssets(in: album, options: fetchOptions(spec.filter)))
         case .handPicked:
             guard let set = try store.sets().first(where: { $0.id.uuidString == spec.source.collectionID }) else {
                 throw PrepareError.missingSet
             }
-            let options = PHFetchOptions()
-            options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
-            return PHAsset.fetchAssets(withLocalIdentifiers: set.items.map(\.assetID), options: options)
+            return Candidates(try photos(set, store: store))
         }
     }
 
@@ -119,13 +117,12 @@ enum Library {
     /// PurgeGone removes from a pool every photo deleted from the library or hidden, deletes its
     /// prepared file, and returns how many it removed. It does nothing when the library cannot
     /// be read, or when no photo resolves and the library shows no photos at all, so a library
-    /// that is briefly unavailable never empties a pool.
+    /// that is briefly unavailable never empties a pool. Photos with a kept copy always stay.
     static func purgeGone(_ key: String, store: Store) -> Int {
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        guard status == .authorized || status == .limited,
-              let manifest = try? store.manifest(key), !manifest.items.isEmpty
+        guard readable, let manifest = try? store.manifest(key), !manifest.items.isEmpty,
+              let copies = try? copies(manifest.spec, store: store)
         else { return 0 }
-        let ids = manifest.items.map(\.assetID)
+        let ids = manifest.items.map(\.assetID).filter { copies[$0] == nil }
         let found = present(ids)
         let gone = Set(ids).subtracting(found)
         guard !gone.isEmpty else { return 0 }

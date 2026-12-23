@@ -217,11 +217,14 @@ final class AppModel: ObservableObject {
         }
         widgets = rows
         usedBytes = store.bytes()
-        guard granted else {
+        if !granted {
+            resolved.removeAll { ((try? Library.copies($0.spec, store: store)) ?? [:]).isEmpty }
+        }
+        guard granted || !resolved.isEmpty else {
             WidgetCenter.shared.reloadAllTimelines()
             return
         }
-        keepMissing()
+        if granted { keepMissing() }
         let jobs = Refill.jobs(resolved)
         let preparer = Preparer(store: store, calendar: calendar, metrics: metrics)
         let first = priority
@@ -376,7 +379,7 @@ final class AppModel: ObservableObject {
     /// ReadableCount counts the photos in a set that a widget can show, leaving out photos not
     /// shared with Matboard, deleted, or hidden.
     func readableCount(_ set: PhotoSet) -> Int {
-        Library.present(set.items.map(\.assetID)).count
+        Library.available(set, store: store)?.count ?? set.items.count
     }
 
     /// LibraryChanged drops photos deleted from the library from sets and pools, then refreshes
@@ -392,17 +395,19 @@ final class AppModel: ObservableObject {
         refresh()
     }
 
-    /// PruneSets removes photos deleted from the library from every set and its pools, and
-    /// reports whether any set changed. It runs only with full access, because with limited
-    /// access a photo the owner stopped sharing looks the same as a deleted one.
+    /// PruneSets removes photos deleted from the library from every set and its pools, except
+    /// those a Kept set has a copy of, and reports whether any set changed. It runs only with
+    /// full access, because with limited access a photo the owner stopped sharing looks the same
+    /// as a deleted one.
     @discardableResult
     private func pruneSets() -> Bool {
         guard status == .authorized else { return false }
         var changed: [PhotoSet] = []
         for index in sets.indices {
             let ids = sets[index].items.map(\.assetID)
-            let found = Library.present(ids, keepHidden: true)
-            guard found.count < Set(ids).count else { continue }
+            guard let found = Library.available(sets[index], keepHidden: true, store: store),
+                  found.count < Set(ids).count
+            else { continue }
             sets[index].items.removeAll { !found.contains($0.assetID) }
             changed.append(sets[index])
         }

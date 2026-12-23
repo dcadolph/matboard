@@ -309,12 +309,17 @@ struct Thumbnail: View {
     }
 }
 
-/// PhotoLoader loads photos from the library for the app's screens.
+/// PhotoLoader loads photos for the app's screens: from the library, or from Matboard's own copy
+/// once the library no longer has the photo.
 enum PhotoLoader {
     /// Image returns the photo scaled so its longer side is about side pixels.
-    static func image(assetID: String, side: CGFloat, fast: Bool = false) async -> UIImage? {
-        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject else {
-            return nil
+    static func image(
+        assetID: String, side: CGFloat, fast: Bool = false, store: Store = .shared
+    ) async -> UIImage? {
+        guard Library.readable, let asset = Library.asset(assetID) else {
+            guard let copy = (try? store.kept())?[assetID] else { return nil }
+            let target = CGSize(width: side, height: side)
+            return Library.loadKept(copy, target: target, store: store).map { UIImage(cgImage: $0) }
         }
         let options = PHImageRequestOptions()
         options.deliveryMode = fast ? .opportunistic : .highQualityFormat
