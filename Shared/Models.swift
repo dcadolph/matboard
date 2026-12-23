@@ -182,6 +182,17 @@ struct PhotoSet: Codable, Hashable, Identifiable, Sendable {
     var name: String
     /// Items are the photos in the set.
     var items: [SetItem]
+    /// Keep is true when Matboard holds its own copy of each photo. It is nil for sets saved
+    /// before the choice existed.
+    var keep: Bool? = nil
+
+    /// IsKept reports whether the set is Kept. Any other set is Live.
+    var isKept: Bool { keep ?? false }
+
+    /// KeptIDs returns the photos the Kept sets among sets need copies of.
+    static func keptIDs(_ sets: [PhotoSet]) -> Set<String> {
+        Set(sets.filter(\.isKept).flatMap { $0.items.map(\.assetID) })
+    }
 }
 
 /// Preset is a named look that any widget can use.

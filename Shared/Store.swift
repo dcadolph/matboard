@@ -236,7 +236,7 @@ struct Store: Sendable {
             let names = (try? manager.contentsOfDirectory(atPath: directory.path)) ?? []
             for name in names {
                 let key = (name as NSString).deletingPathExtension
-                guard !keep.contains(key) else { continue }
+                guard !keep.contains(key), !(folder == "locks" && key == Self.keptLock) else { continue }
                 try? manager.removeItem(at: directory.appendingPathComponent(name))
             }
         }

@@ -113,7 +113,7 @@ final class Refill {
                 let now = Date()
                 let key = job.spec.key
                 let tasks = preparer.plan(
-                    job, goal: goal, limit: left, freeTotal: PoolPlan.totalBytesCap - store.bytes(), now: now
+                    job, goal: goal, limit: left, freeTotal: PoolPlan.totalBytesCap - store.preparedBytes(), now: now
                 )
                 guard !tasks.isEmpty else { continue }
                 report(Report(key: key, done: 0, total: tasks.count, goal: goal))
@@ -142,15 +142,15 @@ final class Refill {
     private func trimTotal(_ jobs: [String: PoolJob], preparer: Preparer) {
         let store = preparer.store
         for _ in 0..<jobs.count * PoolPlan.cap {
-            let over = store.bytes() - PoolPlan.totalBytesCap
+            let over = store.preparedBytes() - PoolPlan.totalBytesCap
             guard over > 0 else { return }
             let sizes = jobs.values.map { job in
                 (job, ((try? store.manifest(job.spec.key))?.items ?? []).reduce(0) { $0 + $1.bytes })
             }
             guard let (largest, bytes) = sizes.max(by: { $0.1 < $1.1 }), bytes > 0 else { return }
-            let before = store.bytes()
+            let before = store.preparedBytes()
             try? preparer.trim(largest, byteCap: bytes - over, now: Date())
-            guard store.bytes() < before else { return }
+            guard store.preparedBytes() < before else { return }
         }
     }
 
