@@ -113,13 +113,14 @@ extension Store {
     /// as the totals.
     func keptBytes(_ ids: Set<String>) -> Int {
         ((try? kept()) ?? [:]).values.filter { ids.contains($0.assetID) }.reduce(0) { total, photo in
-            let values = try? keptURL(photo).resourceValues(forKeys: [.totalFileAllocatedSizeKey])
-            return total + (values?.totalFileAllocatedSize ?? 0)
+            total + Self.fileBytes(keptURL(photo))
         }
     }
 
-    /// KeptBytes returns the disk space kept copies use.
-    func keptBytes() -> Int { Self.bytes(in: keptDirectory) }
+    /// KeptBytes returns the disk space kept copies use, without the list that names them.
+    func keptBytes() -> Int {
+        Self.bytes(in: keptDirectory) - Self.fileBytes(keptDirectory.appendingPathComponent("index.json"))
+    }
 
     /// PreparedBytes returns the disk space that counts toward the cap on prepared photos, which
     /// is everything but kept copies.

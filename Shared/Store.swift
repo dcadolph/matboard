@@ -189,10 +189,15 @@ struct Store: Sendable {
         }
         var total = 0
         for case let url as URL in walk {
-            let values = try? url.resourceValues(forKeys: Set(keys))
-            total += values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? 0
+            total += fileBytes(url)
         }
         return total
+    }
+
+    /// FileBytes returns the disk space one file uses, or zero when there is no such file.
+    static func fileBytes(_ url: URL) -> Int {
+        let values = try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey])
+        return values?.totalFileAllocatedSize ?? values?.fileAllocatedSize ?? 0
     }
 
     /// AppendDiagnostic adds an entry to a measurement log, keeping the most recent 60.
