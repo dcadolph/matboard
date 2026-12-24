@@ -176,17 +176,7 @@ struct Keeper {
     private static func shrink(_ image: CGImage) -> CGImage? {
         let size = size(width: image.width, height: image.height)
         guard Int(size.width) < image.width || Int(size.height) < image.height else { return image }
-        var space = CGColorSpace(name: CGColorSpace.sRGB)
-        if let own = image.colorSpace, own.model == .rgb, own.supportsOutput { space = own }
-        let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
-        let alpha: CGImageAlphaInfo = opaque ? .noneSkipLast : .premultipliedLast
-        guard let space, let context = CGContext(
-            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
-            space: space, bitmapInfo: alpha.rawValue
-        ) else { return nil }
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(origin: .zero, size: size))
-        return context.makeImage()
+        return ImageFile.redraw(image, size: size)
     }
 
     /// Record writes a run that did something to the kept log.

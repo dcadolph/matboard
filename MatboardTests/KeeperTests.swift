@@ -191,6 +191,41 @@ final class KeeperTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), Data("broken".utf8))
     }
 
+    /// TestWholeCopyDrawn checks a widget image drawn from a kept copy shows the whole height of the
+    /// photo, not a piece of it enlarged. The photo is red at the top, blue at the bottom, and green
+    /// between.
+    func testWholeCopyDrawn() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 4032, height: 3024)
+        let striped = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            for (row, color) in [UIColor.red, .green, .blue].enumerated() {
+                color.setFill()
+                context.fill(CGRect(x: 0, y: CGFloat(row) * 1008, width: 4032, height: 1008))
+            }
+        }
+        let photo = try XCTUnwrap(striped.cgImage)
+        let store = makeStore()
+        _ = await Keeper(store: store) { _ in
+            Keeper.Original(image: photo, date: nil, latitude: nil, longitude: nil)
+        }.keep(["a"])
+        let copy = try XCTUnwrap(try store.kept()["a"])
+        let target = CGSize(width: 538, height: 538)
+        let loaded = try XCTUnwrap(Library.loadKept(copy, target: target, store: store))
+        XCTAssertLessThan(max(loaded.width, loaded.height), 760, "larger than the widget needs")
+        let drawn = try XCTUnwrap(Renderer.render(loaded, target: target, look: .standard, focus: nil).cgImage)
+        for (row, want) in [0, 1, 2].enumerated() {
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let context = CGContext(
+                data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+            let y = (Double(row) + 0.5) / 3 * 538
+            context?.draw(drawn, in: CGRect(x: -269, y: -(538 - y), width: 538, height: 538))
+            XCTAssertEqual(pixel.prefix(3).firstIndex(of: pixel.prefix(3).max() ?? 0), want, "row \(row): \(pixel)")
+        }
+    }
+
     /// TestLibrary keeps real photos from the simulator's library, and fails one that is gone.
     func testLibrary() async throws {
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)

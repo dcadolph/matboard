@@ -171,6 +171,8 @@ extension Library {
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: Int((max(width, height) * scale).rounded(.up)),
         ] as [CFString: Any] as CFDictionary
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+        guard let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        // Cropping the image as ImageIO returns it cuts from the full-size copy behind it.
+        return ImageFile.redraw(small, size: CGSize(width: small.width, height: small.height))
     }
 }

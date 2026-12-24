@@ -40,4 +40,20 @@ enum ImageFile {
         guard CGImageDestinationFinalize(destination) else { return nil }
         return data as Data
     }
+
+    /// Redraw returns the image drawn at size into pixels of its own, in its own colors where they can
+    /// be drawn.
+    static func redraw(_ image: CGImage, size: CGSize) -> CGImage? {
+        var space = CGColorSpace(name: CGColorSpace.sRGB)
+        if let own = image.colorSpace, own.model == .rgb, own.supportsOutput { space = own }
+        let opaque = [.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo)
+        let alpha: CGImageAlphaInfo = opaque ? .noneSkipLast : .premultipliedLast
+        guard let space, let context = CGContext(
+            data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+            space: space, bitmapInfo: alpha.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(origin: .zero, size: size))
+        return context.makeImage()
+    }
 }
