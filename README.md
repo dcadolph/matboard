@@ -25,7 +25,15 @@ MATBOARD_DEV_TEAM=<team id> xcodegen generate
 xcodebuild -project Matboard.xcodeproj -scheme Matboard -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 ```
 
-Simulator builds need no team. The deployment target is iOS 17.
+The app and the unit tests need no team in the simulator. Widget settings do: without one, iOS ignores what you choose in the widget and shows the whole library. To try them, or to run the `testDeletedPhoto` UI test, build first, sign the result, then test it:
+
+```sh
+xcodebuild -project Matboard.xcodeproj -scheme Matboard -derivedDataPath build -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build-for-testing
+scripts/sign-simulator.sh build/Build/Products/Debug-iphonesimulator/Matboard.app "<Apple Development certificate>"
+xcodebuild -project Matboard.xcodeproj -scheme Matboard -derivedDataPath build -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test-without-building
+```
+
+The deployment target is iOS 17.
 
 ## License
 

@@ -1,0 +1,245 @@
+import XCTest
+
+/// KeptFlowTests walk through what happens to a Kept set when Photos no longer has its photos, or
+/// Matboard may not see them.
+final class KeptFlowTests: UITestCase {
+    /// Springboard is the Home Screen.
+    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+
+    override func setUp() {
+        continueAfterFailure = false
+        // An earlier run may have left access limited or denied, so every walk answers the prompt.
+        XCUIApplication().resetAuthorizationStatus(for: .photos)
+    }
+
+    /// Tap touches a point on the Home Screen, given as fractions of its width and height. Label
+    /// lookups are slow and unreliable there.
+    private func tap(_ x: Double, _ y: Double, hold: TimeInterval = 0.1) {
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).press(forDuration: hold)
+        sleep(1)
+    }
+
+    /// Press taps the first button in app whose label starts with text.
+    private func press(_ app: XCUIApplication, _ text: String) {
+        let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", text)).firstMatch
+        guard button.waitForExistence(timeout: 10) else {
+            snap(app, "missing-\(text)")
+            return XCTFail("no button labeled \(text)")
+        }
+        tapCenter(button)
+    }
+
+    /// GoHome shows the first Home Screen page.
+    private func goHome() {
+        for _ in 0..<2 {
+            XCUIDevice.shared.press(.home)
+            sleep(1)
+        }
+    }
+
+    /// AddWidget adds a small Matboard widget, which lands in the top left corner, and points it
+    /// at a set. The widget is removed when the test ends.
+    private func addWidget(set: String) {
+        goHome()
+        tap(0.5, 0.66, hold: 2.5)
+        tap(0.18, 0.038)
+        tap(0.36, 0.107)
+        let search = springboard.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("Matboard")
+        sleep(2)
+        tap(0.4, 0.29)
+        sleep(1)
+        tap(0.5, 0.91)
+        sleep(2)
+        XCTAssertTrue(widget.exists, "the widget was not added")
+        addTeardownBlock { self.removeWidget() }
+        goHome()
+        tap(0.27, 0.2, hold: 1.5)
+        press(springboard, "Edit Widget")
+        press(springboard, "Whole library")
+        press(springboard, "Hand-picked set")
+        XCTAssertTrue(springboard.buttons["Set"].waitForExistence(timeout: 10))
+        tapCenter(springboard.buttons["Set"])
+        press(springboard, set)
+        sleep(1)
+        tap(0.5, 0.93)
+    }
+
+    /// Widget is the Matboard widget on the page that is showing.
+    private var widget: XCUIElement {
+        springboard.icons.matching(NSPredicate(format: "label == 'Matboard' AND value == 'Widget'")).firstMatch
+    }
+
+    /// RemoveWidget takes the test's widget off the Home Screen.
+    private func removeWidget() {
+        goHome()
+        guard widget.exists else { return }
+        tap(0.5, 0.66, hold: 2.5)
+        tap(0.087, 0.11)
+        press(springboard, "Remove")
+        goHome()
+    }
+
+    /// IsOrange reports whether the screen shows the test photo's orange at a point, waiting up to
+    /// 20 seconds for it.
+    private func isOrange(_ x: Double, _ y: Double) -> Bool {
+        for _ in 0..<20 {
+            if let image = XCUIScreen.main.screenshot().image.cgImage {
+                var pixel = [UInt8](repeating: 0, count: 4)
+                let context = CGContext(
+                    data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                )
+                let width = Double(image.width), height = Double(image.height)
+                context?.draw(image, in: CGRect(x: -x * width, y: -(1 - y) * height, width: width, height: height))
+                if pixel[0] > 230, (100...160).contains(pixel[1]), pixel[2] < 60 { return true }
+            }
+            sleep(1)
+        }
+        return false
+    }
+
+    /// DeleteNewestPhoto deletes the newest photo in Photos, which must be labeled with today.
+    private func deleteNewestPhoto(_ today: String) {
+        let photos = XCUIApplication(bundleIdentifier: "com.apple.mobileslideshow")
+        photos.launch()
+        let notifications = springboard.buttons["Don’t Allow"]
+        if notifications.waitForExistence(timeout: 4) { notifications.tap() }
+        press(photos, "Select")
+        guard let newest = pickerCells(photos).last, newest.label.contains(today) else {
+            snap(photos, "no-photo-from-today")
+            return XCTFail("the newest photo is not from today")
+        }
+        tapCenter(newest)
+        press(photos, "Delete")
+        press(photos, "Delete Photo")
+        sleep(2)
+    }
+
+    /// TestCloudMark checks that a photo that could not be copied shows the cloud mark, and that
+    /// the next launch copies it.
+    func testCloudMark() {
+        var app = open(TestSwitch.resetSets, TestSwitch.failCopies)
+        startSet(app, "Clouds") { Array($0.prefix(2)) }
+        flipKeep(app)
+        XCTAssertTrue(keptLine(app, "0 photos kept").waitForExistence(timeout: 20))
+        app.swipeDown()
+        let marks = app.descendants(matching: .any).matching(identifier: "Not kept yet")
+        XCTAssertTrue(marks.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(marks.count, 2)
+        snap(app, "cloud-mark")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Clouds"].waitForExistence(timeout: 5))
+        app.terminate()
+
+        app = open()
+        sleep(5)
+        app.tabBars.buttons["Sets"].tap()
+        app.staticTexts["Clouds"].tap()
+        XCTAssertTrue(app.navigationBars["Clouds"].waitForExistence(timeout: 5))
+        XCTAssertFalse(marks.firstMatch.exists)
+        for _ in 0..<4 where !app.switches.firstMatch.isHittable { app.swipeUp() }
+        XCTAssertTrue(keptLine(app, "2 photos kept").waitForExistence(timeout: 10))
+    }
+
+    /// TestSpaceQuestion checks the question asked before keeping more once copies take a lot of
+    /// space: Cancel leaves Keep off, and Continue copies.
+    func testSpaceQuestion() {
+        let app = open(TestSwitch.resetSets, TestSwitch.askEarly)
+        startSet(app, "First") { Array($0.prefix(1)) }
+        flipKeep(app)
+        XCTAssertTrue(keptLine(app, "1 photo kept").waitForExistence(timeout: 20))
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["First"].waitForExistence(timeout: 5))
+        startSet(app, "Second") { [$0[1]] }
+        flipKeep(app)
+        let question = app.alerts.matching(NSPredicate(format: "label BEGINSWITH 'Kept photos use'")).firstMatch
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        snap(app, "space-question")
+        question.buttons["Cancel"].tap()
+        XCTAssertEqual(app.switches.firstMatch.value as? String, "0")
+        XCTAssertFalse(keptLine(app, "1 photo kept").exists)
+        flipKeep(app)
+        XCTAssertTrue(question.waitForExistence(timeout: 5))
+        question.buttons["Continue"].tap()
+        XCTAssertTrue(keptLine(app, "1 photo kept").waitForExistence(timeout: 20))
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Second"].waitForExistence(timeout: 5))
+    }
+
+    /// TestLimitedAccess checks the words for a kept photo Matboard may not see: it could be
+    /// deleted or only unshared, so neither is claimed.
+    func testLimitedAccess() {
+        var app = open(TestSwitch.resetSets)
+        startSet(app, "Limits") { Array($0.prefix(2)) }
+        flipKeep(app)
+        XCTAssertTrue(keptLine(app, "2 photos kept").waitForExistence(timeout: 20))
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Limits"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.resetAuthorizationStatus(for: .photos)
+        addTeardownBlock { XCUIApplication().resetAuthorizationStatus(for: .photos) }
+        app = XCUIApplication()
+        app.launchArguments = ["-seenFirstRun", "YES"]
+        app.launch()
+        // Matboard asks at launch when it has a widget, and otherwise when the button is tapped.
+        let limit = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Limit Access'")).firstMatch
+        if !limit.waitForExistence(timeout: 5) { app.buttons["Choose photos"].tap() }
+        press(springboard, "Limit Access")
+        let cells = waitForPickerCells(app)
+        tapCenter(cells[0])
+        tapCenter(app.buttons["Done"].firstMatch)
+        XCTAssertTrue(app.buttons["Choose photos"].waitForNonExistence(timeout: 10), "no photo access")
+        app.tabBars.buttons["Sets"].tap()
+        app.staticTexts["Limits"].tap()
+        XCTAssertTrue(app.staticTexts["Kept copy"].waitForExistence(timeout: 10))
+        snap(app, "limited-access")
+        XCTAssertEqual(app.staticTexts.matching(identifier: "Kept copy").count, 1)
+        XCTAssertTrue(keptLine(app, "Matboard can't see this in Photos.").exists)
+        XCTAssertFalse(app.staticTexts["Only in Matboard"].exists)
+    }
+
+    /// TestDeletedPhoto keeps a photo, puts it in a widget, deletes it from Photos, and checks
+    /// that the widget and the set still have it. It then resizes the widget, which must draw the
+    /// photo again from the copy. iOS ignores a widget's settings in a build signed without a team.
+    func testDeletedPhoto() {
+        executionTimeAllowance = 600
+        let app = open(TestSwitch.resetSets, TestSwitch.addPhoto)
+        let today = Date().formatted(Date.FormatStyle(locale: Locale(identifier: "en_US")).month(.wide).day(.twoDigits))
+        startSet(app, "Beach") { cells in Array(cells.filter { $0.label.contains(today) }.prefix(1)) }
+        flipKeep(app)
+        XCTAssertTrue(keptLine(app, "1 photo kept").waitForExistence(timeout: 20))
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Beach"].waitForExistence(timeout: 5))
+        addWidget(set: "Beach")
+        XCTAssertTrue(isOrange(0.27, 0.2), "the widget does not show the set's photo")
+
+        deleteNewestPhoto(today)
+        app.launchArguments = ["-seenFirstRun", "YES"]
+        app.launch()
+        app.tabBars.buttons["Sets"].tap()
+        app.staticTexts["Beach"].tap()
+        XCTAssertTrue(app.staticTexts["Only in Matboard"].waitForExistence(timeout: 10))
+        snap(app, "only-in-matboard")
+        goHome()
+        XCTAssertTrue(isOrange(0.27, 0.2), "the widget lost the deleted photo")
+        tap(0.27, 0.2, hold: 1.5)
+        tap(0.415, 0.345)
+        XCTAssertTrue(isOrange(0.73, 0.2), "the widget did not draw the deleted photo again")
+        snap(springboard, "widget-after-delete")
+    }
+}
+
+/// TestSwitch names the app's launch switches, which it reads in debug builds only.
+enum TestSwitch {
+    /// ResetSets removes every set and kept copy.
+    static let resetSets = "--reset-sets"
+    /// AddPhoto saves one plain orange photo, taken now.
+    static let addPhoto = "--add-photo"
+    /// FailCopies makes every copy fail.
+    static let failCopies = "--fail-copies"
+    /// AskEarly asks about space as soon as anything is kept.
+    static let askEarly = "--ask-early"
+}

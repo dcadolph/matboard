@@ -112,7 +112,7 @@ struct KeepLoss: Equatable {
 @MainActor
 final class KeepSession: ObservableObject {
     /// AskAbove is the size of all kept copies above which adding more asks first.
-    static let askAbove = 1_000_000_000
+    static let askAbove = TestSwitches.on(TestSwitches.askEarly) ? 0 : 1_000_000_000
 
     /// Progress is how many photos are kept so far and how many there are, or nil when idle.
     @Published private(set) var progress: (done: Int, total: Int)?

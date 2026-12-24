@@ -11,24 +11,13 @@ struct MatboardApp: App {
     init() {
         Background.register()
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains(RootView.resetSetsArgument) {
-            Self.resetSets(.shared)
-        }
+        TestSwitches.apply(.shared)
         #endif
         Keeper(store: .shared).cleanUp()
         if ProcessInfo.processInfo.arguments.contains(RootView.resetArgument) {
             UserDefaults.standard.removeObject(forKey: RootView.seenKey)
         }
     }
-
-    #if DEBUG
-    /// ResetSets removes every set and kept copy, so each UI test starts clean. Released builds do
-    /// not have it.
-    private static func resetSets(_ store: Store) {
-        try? store.saveSets([])
-        try? store.removeKept(Set(((try? store.kept()) ?? [:]).keys))
-    }
-    #endif
 
     var body: some Scene {
         WindowGroup {
@@ -53,8 +42,6 @@ struct RootView: View {
     static let seenKey = "seenFirstRun"
     /// ResetArgument is a launch argument that shows the cards again, for UI tests.
     static let resetArgument = "--reset-first-run"
-    /// ResetSetsArgument is a launch argument that removes all sets, for UI tests in debug builds.
-    static let resetSetsArgument = "--reset-sets"
 
     @EnvironmentObject private var model: AppModel
     /// Seen is true once the first-run cards were shown.

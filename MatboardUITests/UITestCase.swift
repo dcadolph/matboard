@@ -1,0 +1,119 @@
+import XCTest
+
+/// UITestCase holds the steps the UI walks share.
+class UITestCase: XCTestCase {
+    /// Snap attaches a screenshot of the app under name.
+    func snap(_ app: XCUIApplication, _ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// AllowPhotos taps the system prompt's full-access button, wherever the system hosts it, and
+    /// reports whether it was there within the given number of seconds.
+    @discardableResult
+    func allowPhotos(_ app: XCUIApplication, seconds: Int = 8) -> Bool {
+        let full = NSPredicate(format: "label CONTAINS[c] 'Full Access' OR label CONTAINS[c] 'All Photos'")
+        let hosts = [
+            app,
+            XCUIApplication(bundleIdentifier: "com.apple.springboard"),
+            XCUIApplication(bundleIdentifier: "com.apple.PhotosUIPrivate.PhotosPosterProvider"),
+        ]
+        for _ in 0..<seconds {
+            for host in hosts {
+                let button = host.buttons.matching(full).firstMatch
+                if button.exists {
+                    button.tap()
+                    return true
+                }
+            }
+            sleep(1)
+        }
+        return false
+    }
+
+    /// DismissKeyboardTip closes the one-time keyboard tip that covers the screen on a fresh device.
+    func dismissKeyboardTip(_ app: XCUIApplication) {
+        let tip = app.buttons["Continue"]
+        if tip.waitForExistence(timeout: 2) {
+            tip.tap()
+        }
+    }
+
+    /// TapCenter taps the middle of element. Apple's photo picker runs in another process, so
+    /// its cells never report themselves hittable.
+    func tapCenter(_ element: XCUIElement) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
+    /// PickerCells returns the photo cells in Apple's picker, leaving out larger photos behind it.
+    func pickerCells(_ app: XCUIApplication) -> [XCUIElement] {
+        app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo,'")).allElementsBoundByIndex
+            .filter { $0.frame.width < 200 && $0.frame.minY > 100 }
+    }
+
+    /// WaitForPickerCells waits up to ten seconds for Apple's picker to show at least two photos.
+    func waitForPickerCells(_ app: XCUIApplication) -> [XCUIElement] {
+        for _ in 0..<20 {
+            let cells = pickerCells(app)
+            if cells.count >= 2 { return cells }
+            usleep(500_000)
+        }
+        XCTFail("the photo picker showed no photos")
+        return []
+    }
+
+    /// TapContinue taps the Continue button on the card on screen, since nearby cards have one too.
+    func tapContinue(_ app: XCUIApplication) {
+        let visible = app.buttons.matching(identifier: "Continue").allElementsBoundByIndex.first { $0.isHittable }
+        XCTAssertNotNil(visible, "no Continue button on screen")
+        visible?.tap()
+    }
+
+    /// KeptLine finds the line under the Keep switch that starts with text.
+    func keptLine(_ app: XCUIApplication, _ text: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
+    }
+
+    /// FlipKeep scrolls to the Keep switch and taps the switch itself, not its label.
+    func flipKeep(_ app: XCUIApplication) {
+        let keep = app.switches.firstMatch
+        for _ in 0..<4 where !keep.isHittable { app.swipeUp() }
+        XCTAssertTrue(keep.waitForExistence(timeout: 3))
+        keep.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    }
+
+    /// Open launches the app past the first-run cards, with any extra launch arguments.
+    func open(_ arguments: String...) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-seenFirstRun", "YES"] + arguments
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 20))
+        if app.buttons["Choose photos"].waitForExistence(timeout: 2) {
+            // The prompt can come up on its own, and a tap on the app would then dismiss it.
+            if !allowPhotos(app, seconds: 3) {
+                app.buttons["Choose photos"].tap()
+                allowPhotos(app)
+            }
+            XCTAssertTrue(app.buttons["Choose photos"].waitForNonExistence(timeout: 10), "no photo access")
+        }
+        return app
+    }
+
+    /// StartSet opens a new set with a name and picks the photos that choose returns. The editor
+    /// stays open.
+    func startSet(_ app: XCUIApplication, _ name: String, choose: ([XCUIElement]) -> [XCUIElement]) {
+        app.tabBars.buttons["Sets"].tap()
+        app.buttons["New set"].tap()
+        app.textFields.firstMatch.tap()
+        dismissKeyboardTip(app)
+        app.textFields.firstMatch.typeText(name + "\n")
+        app.buttons["Add photos"].tap()
+        let chosen = choose(waitForPickerCells(app))
+        XCTAssertFalse(chosen.isEmpty, "no photo to choose")
+        chosen.forEach(tapCenter)
+        app.buttons["Add"].tap()
+        XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5))
+    }
+}

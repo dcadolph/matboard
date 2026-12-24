@@ -136,7 +136,7 @@ struct Keeper {
 
     /// Original reads a photo from the library, from iCloud when needed.
     static func original(_ id: String) async -> Original? {
-        guard let asset = Library.asset(id) else { return nil }
+        guard !TestSwitches.on(TestSwitches.failCopies), let asset = Library.asset(id) else { return nil }
         let target = size(width: asset.pixelWidth, height: asset.pixelHeight)
         guard let image = await Library.loadImage(asset, target: target, network: true) else { return nil }
         let coordinate = asset.location?.coordinate
