@@ -122,9 +122,9 @@ struct SetEditorView: View {
                     }
                 }
                 Section {
-                    if !set.items.isEmpty {
+                    if !gridItems.isEmpty {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 4)], spacing: 4) {
-                            ForEach(set.items.filter { !onlyHere.contains($0.assetID) }, id: \.assetID) { item in
+                            ForEach(gridItems, id: \.assetID) { item in
                                 Thumbnail(assetID: item.assetID, side: 80)
                                     .overlay(alignment: .topTrailing) {
                                         if item.focus != nil {
@@ -156,8 +156,7 @@ struct SetEditorView: View {
                         }
                     }
                     Button {
-                        selection = set.items.filter { !onlyHere.contains($0.assetID) }
-                            .map { PhotosPickerItem(itemIdentifier: $0.assetID) }
+                        selection = gridItems.map { PhotosPickerItem(itemIdentifier: $0.assetID) }
                         picking = true
                     } label: {
                         Label("Add photos", systemImage: "plus")
@@ -272,7 +271,7 @@ extension SetEditorView {
     /// ApplyPick updates the set from the picker, offering Undo when photos were taken out.
     private func applyPick(_ chosen: [String]) {
         let before = Set(set.items.map(\.assetID))
-        guard chosen != set.items.map(\.assetID).filter({ !onlyHere.contains($0) }) else { return }
+        guard chosen != gridItems.map(\.assetID) else { return }
         let result = SetMerge.apply(set.items, chosen: chosen, unlisted: onlyHere)
         set.items = result.items
         let added = Set(result.items.map(\.assetID)).subtracting(before)
@@ -296,6 +295,9 @@ extension SetEditorView {
         set.items += removed.filter { !present.contains($0.assetID) }
         withAnimation { removed = [] }
     }
+
+    /// GridItems are the set's photos that the picker can show.
+    private var gridItems: [SetItem] { return set.items.filter { !onlyHere.contains($0.assetID) } }
 
     /// OnlyHereItems are the set's photos that only Matboard still has.
     private var onlyHereItems: [SetItem] { return set.items.filter { onlyHere.contains($0.assetID) } }
