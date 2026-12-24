@@ -35,7 +35,7 @@ enum Library {
             options.predicate = NSCompoundPredicate(
                 andPredicateWithSubpredicates: [options.predicate, range].compactMap { $0 }
             )
-            source = Candidates(PHAsset.fetchAssets(with: options))
+            source = Candidates(PhotoAccess.assets(options))
         } else {
             source = try fetch(spec, store: store)
         }
@@ -66,13 +66,10 @@ enum Library {
     static func fetch(_ spec: PoolSpec, store: Store) throws -> Candidates {
         switch spec.source.kind {
         case .library, .onThisDay:
-            return Candidates(PHAsset.fetchAssets(with: fetchOptions(spec.filter)))
+            return Candidates(PhotoAccess.assets(fetchOptions(spec.filter)))
         case .album:
-            let albums = PHAssetCollection.fetchAssetCollections(
-                withLocalIdentifiers: [spec.source.collectionID], options: nil
-            )
-            guard let album = albums.firstObject else { throw PrepareError.missingAlbum }
-            return Candidates(PHAsset.fetchAssets(in: album, options: fetchOptions(spec.filter)))
+            guard let album = PhotoAccess.album(spec.source.collectionID) else { throw PrepareError.missingAlbum }
+            return Candidates(PhotoAccess.assets(in: album, fetchOptions(spec.filter)))
         case .handPicked:
             guard let set = try store.sets().first(where: { $0.id.uuidString == spec.source.collectionID }) else {
                 throw PrepareError.missingSet
@@ -106,7 +103,7 @@ enum Library {
         let options = PHFetchOptions()
         options.includeHiddenAssets = true
         var found = Set<String>()
-        PHAsset.fetchAssets(withLocalIdentifiers: ids, options: options).enumerateObjects { asset, _, _ in
+        PhotoAccess.assets(ids: ids, options).enumerateObjects { asset, _, _ in
             if keepHidden || !asset.isHidden {
                 found.insert(asset.localIdentifier)
             }
@@ -119,7 +116,7 @@ enum Library {
     /// be read, or when no photo resolves and the library shows no photos at all, so a library
     /// that is briefly unavailable never empties a pool. Photos with a kept copy always stay.
     static func purgeGone(_ key: String, store: Store) -> Int {
-        guard readable, let manifest = try? store.manifest(key), !manifest.items.isEmpty,
+        guard PhotoAccess.readable, let manifest = try? store.manifest(key), !manifest.items.isEmpty,
               let copies = try? copies(manifest.spec, store: store)
         else { return 0 }
         let ids = manifest.items.map(\.assetID).filter { copies[$0] == nil }
@@ -129,7 +126,7 @@ enum Library {
         if found.isEmpty {
             let probe = PHFetchOptions()
             probe.fetchLimit = 1
-            guard PHAsset.fetchAssets(with: probe).count > 0 else { return 0 }
+            guard PhotoAccess.assets(probe).count > 0 else { return 0 }
         }
         var removed: [String] = []
         try? store.withLock(key) {
@@ -143,9 +140,9 @@ enum Library {
         return removed.count
     }
 
-    /// Asset returns the photo with a local identifier, or nil when it is gone.
+    /// Asset returns the photo with a local identifier, or nil when it is gone or may not be read.
     static func asset(_ id: String) -> PHAsset? {
-        PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject
+        PhotoAccess.assets(ids: [id]).firstObject
     }
 
     /// FocusPoints returns the focus points the owner set for a hand-picked pool.
@@ -163,28 +160,43 @@ enum Library {
     /// LoadImage asks Photos for the photo at a size that covers target. Network allows iCloud
     /// downloads; the widget leaves it off and skips photos not on the device.
     static func loadImage(_ asset: PHAsset, target: CGSize, network: Bool) async -> CGImage? {
+        await loadAnswer(asset, target: target, network: network).image
+    }
+
+    /// LoadAnswer is LoadImage that also reports whether iCloud was the reason for no image.
+    static func loadAnswer(
+        _ asset: PHAsset, target: CGSize, network: Bool
+    ) async -> (image: CGImage?, cloud: Bool) {
         let options = PHImageRequestOptions()
         options.deliveryMode = .highQualityFormat
         options.isNetworkAccessAllowed = network
         options.resizeMode = .fast
-        let image = await request(asset, target: target, options: options)
-        guard let image else {
+        let answer = await request(asset, target: target, options: options)
+        guard let image = answer.image else {
             log.notice("photo unavailable: skipping")
-            return nil
+            return (nil, answer.cloud)
         }
-        return upright(image)
+        return (upright(image), false)
+    }
+
+    /// NeedsCloud reports whether Photos gave no image because the photo is in iCloud and could not
+    /// be downloaded.
+    static func needsCloud(_ info: [AnyHashable: Any]?) -> Bool {
+        if info?[PHImageResultIsInCloudKey] as? Bool == true { return true }
+        guard let error = info?[PHImageErrorKey] as? NSError, error.domain == PHPhotosErrorDomain else { return false }
+        return [PHPhotosError.networkError, .networkAccessRequired].map(\.rawValue).contains(error.code)
     }
 
     /// Request asks Photos for one image, and gives up at once when its task is canceled.
-    private static func request(_ asset: PHAsset, target: CGSize, options: PHImageRequestOptions) async -> UIImage? {
+    private static func request(_ asset: PHAsset, target: CGSize, options: PHImageRequestOptions) async -> PendingImage.Answer {
         let pending = PendingImage()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard pending.start(continuation) else { return }
                 pending.requested(PHImageManager.default().requestImage(
                     for: asset, targetSize: target, contentMode: .aspectFill, options: options
-                ) { image, _ in
-                    pending.finish(image)
+                ) { image, info in
+                    pending.finish((image, image == nil && needsCloud(info)))
                 })
             }
         } onCancel: {
@@ -208,8 +220,8 @@ enum Library {
         options.deliveryMode = .fastFormat
         options.isNetworkAccessAllowed = false
         options.resizeMode = .fast
-        let image = await request(asset, target: target, options: options)
-        guard let image, let pixels = upright(image) else { return nil }
+        let answer = await request(asset, target: target, options: options)
+        guard let image = answer.image, let pixels = upright(image) else { return nil }
         return (pixels, false)
     }
 
@@ -251,22 +263,25 @@ enum Library {
 
 /// PendingImage is one image request that ends exactly once, with its image or by being canceled.
 private final class PendingImage: @unchecked Sendable {
+    /// Answer is the image, or none and whether iCloud was the reason.
+    typealias Answer = (image: UIImage?, cloud: Bool)
+
     /// Lock guards the fields below.
     private let lock = NSLock()
     /// Continuation waits for the image until the request ends.
-    private var continuation: CheckedContinuation<UIImage?, Never>?
+    private var continuation: CheckedContinuation<Answer, Never>?
     /// RequestID is the request to cancel, once Photos has given one.
     private var requestID: PHImageRequestID?
     /// Canceled is true once the task was canceled.
     private var canceled = false
 
     /// Start takes the continuation, or ends it and returns false when already canceled.
-    func start(_ continuation: CheckedContinuation<UIImage?, Never>) -> Bool {
+    func start(_ continuation: CheckedContinuation<Answer, Never>) -> Bool {
         let begin = lock.withLock {
             if !canceled { self.continuation = continuation }
             return !canceled
         }
-        if !begin { continuation.resume(returning: nil) }
+        if !begin { continuation.resume(returning: (nil, false)) }
         return begin
     }
 
@@ -279,13 +294,13 @@ private final class PendingImage: @unchecked Sendable {
         if stop { PHImageManager.default().cancelImageRequest(id) }
     }
 
-    /// Finish ends the request with its image. Only the first call counts.
-    func finish(_ image: UIImage?) {
+    /// Finish ends the request with its answer. Only the first call counts.
+    func finish(_ answer: Answer) {
         let waiting = lock.withLock {
             defer { continuation = nil }
             return continuation
         }
-        waiting?.resume(returning: image)
+        waiting?.resume(returning: answer)
     }
 
     /// Cancel ends the request with no image and tells Photos to stop.
@@ -295,7 +310,7 @@ private final class PendingImage: @unchecked Sendable {
             return requestID
         }
         if let id { PHImageManager.default().cancelImageRequest(id) }
-        finish(nil)
+        finish((nil, false))
     }
 }
 

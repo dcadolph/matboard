@@ -42,7 +42,7 @@ struct ViewerTarget: Identifiable, Equatable {
 @MainActor
 final class AppModel: ObservableObject {
     /// Status is the current photo access.
-    @Published var status: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    @Published var status: PHAuthorizationStatus = PhotoAccess.status
     /// Widgets lists the widgets on the Home Screen.
     @Published var widgets: [WidgetRow] = []
     /// Sets lists the hand-picked sets.
@@ -55,6 +55,10 @@ final class AppModel: ObservableObject {
     @Published var usedBytes: Int?
     /// Viewer is the photo open full screen.
     @Published var viewer: ViewerTarget?
+    /// Draft is the unsaved set to open again after a trip to Settings closed the app.
+    @Published var draft: PhotoSet?
+    /// KeepFailures holds the photos Kept sets still lack, and why the last run could not copy them.
+    @Published private(set) var keepFailures: [String: KeepFailure] = [:]
     /// Problem is the last error worth showing.
     @Published var problem: String?
 
@@ -77,9 +81,9 @@ final class AppModel: ObservableObject {
     private var watcher: LibraryWatcher?
 
     /// Granted reports whether the app can read any photos.
-    var granted: Bool { status == .authorized || status == .limited }
+    var granted: Bool { PhotoAccess.allowsReading(status) }
 
-    /// Load reads sets and presets from the store.
+    /// Load reads sets and presets from the store, and the draft a trip to Settings left, once.
     func load() {
         do {
             sets = try store.sets()
@@ -87,9 +91,20 @@ final class AppModel: ObservableObject {
         } catch {
             problem = "Saved sets or presets could not be read."
         }
+        if let left = store.takeDraft(now: Date()) { draft = left }
     }
 
-    /// RequestAccess asks for photo access, then refreshes.
+    /// SaveDraft puts an unsaved set aside, since iOS closes the app when its photo access changes.
+    func saveDraft(_ set: PhotoSet) {
+        do {
+            try store.saveDraft(SetDraft(date: Date(), set: set))
+        } catch {
+            log.error("draft not saved: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// RequestAccess asks for photo access, then refreshes. Call it only from a tap on a button that
+    /// says so, since iOS shows its prompt once.
     func requestAccess() {
         Task { _ = await requestAccessNow() }
     }
@@ -109,9 +124,7 @@ final class AppModel: ObservableObject {
         case .prepare(let poolKey):
             priority = poolKey
             refresh()
-        case .setup:
-            if status == .notDetermined { requestAccess() }
-        case nil:
+        case .setup, nil:
             break
         }
     }
@@ -164,7 +177,7 @@ final class AppModel: ObservableObject {
 
     /// Run does one refresh pass.
     private func run() async {
-        status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        status = PhotoAccess.status
         if granted, watcher == nil {
             watcher = LibraryWatcher { [weak self] in self?.libraryChanged() }
         }
@@ -183,10 +196,6 @@ final class AppModel: ObservableObject {
             return
         }
         let mine = configurations.filter { $0.kind == WidgetKinds.photo }
-        if status == .notDetermined, !mine.isEmpty {
-            status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-            try? store.saveAccess(AccessState(granted: granted, limited: status == .limited))
-        }
         if granted {
             saveAlbums()
         }
@@ -245,6 +254,7 @@ final class AppModel: ObservableObject {
         keeping = Task {
             let outcome = await Keeper(store: store).keepMissing()
             keeping = nil
+            keepFailures = outcome.failed
             if !outcome.made.isEmpty { usedBytes = store.bytes() }
         }
     }
@@ -286,7 +296,7 @@ final class AppModel: ObservableObject {
             .smartAlbumRAW, .smartAlbumScreenshots,
         ]
         for subtype in smart {
-            let found = PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: subtype, options: nil)
+            let found = PhotoAccess.albums(.smartAlbum, subtype)
             found.enumerateObjects { collection, _, _ in
                 albums.append(AlbumRef(
                     id: collection.localIdentifier, title: collection.localizedTitle ?? "Album", isSmart: true
@@ -294,7 +304,7 @@ final class AppModel: ObservableObject {
             }
         }
         for subtype in [PHAssetCollectionSubtype.albumRegular, .albumCloudShared] {
-            let found = PHAssetCollection.fetchAssetCollections(with: .album, subtype: subtype, options: nil)
+            let found = PhotoAccess.albums(.album, subtype)
             var mine: [AlbumRef] = []
             found.enumerateObjects { collection, _, _ in
                 mine.append(AlbumRef(
@@ -360,14 +370,14 @@ final class AppModel: ObservableObject {
     func savingLoss(_ set: PhotoSet, made: Set<String>) -> KeepLoss {
         KeepLoss.saving(
             set, over: sets.first { $0.id == set.id }, others: sets.filter { $0.id != set.id }, copies: copied(),
-            made: made, certain: Library.whole, inLibrary: inLibrary
+            made: made, certain: PhotoAccess.whole, inLibrary: inLibrary
         )
     }
 
     /// DeletingLoss works out what deleting a set would delete for good.
     func deletingLoss(_ set: PhotoSet) -> KeepLoss {
         KeepLoss.deleting(
-            set, others: sets.filter { $0.id != set.id }, copies: copied(), certain: Library.whole,
+            set, others: sets.filter { $0.id != set.id }, copies: copied(), certain: PhotoAccess.whole,
             inLibrary: inLibrary
         )
     }
@@ -377,7 +387,7 @@ final class AppModel: ObservableObject {
 
     /// InLibrary returns which photos the library has, hidden ones included.
     func inLibrary(_ ids: Set<String>) -> Set<String> {
-        Library.readable ? Library.present(Array(ids), keepHidden: true) : []
+        Library.present(Array(ids), keepHidden: true)
     }
 
     /// DeleteSet removes a set and the copies only it used.
@@ -497,7 +507,8 @@ final class AppModel: ObservableObject {
     }
 }
 
-/// LibraryWatcher passes photo library changes to a handler on the main actor.
+/// LibraryWatcher passes photo library changes to a handler on the main actor. Make one only once
+/// Matboard may read photos, since registering shows the system prompt.
 final class LibraryWatcher: NSObject, PHPhotoLibraryChangeObserver, @unchecked Sendable {
     /// Handler runs after each change.
     private let handler: @MainActor () -> Void

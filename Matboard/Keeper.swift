@@ -3,6 +3,31 @@ import Foundation
 import os
 import Photos
 
+/// KeepFailure is why a photo could not be copied. The first that applies is the one to explain.
+enum KeepFailure: Int, Error, Comparable {
+    /// NoAccess means Matboard may not see the photo.
+    case noAccess
+    /// NoSpace means the device is full.
+    case noSpace
+    /// ICloud means the photo is in iCloud and could not be downloaded.
+    case iCloud
+    /// Other is anything else.
+    case other
+
+    static func < (left: KeepFailure, right: KeepFailure) -> Bool { left.rawValue < right.rawValue }
+
+    /// Init finds the reason behind an error from loading a photo or saving its copy.
+    init(_ error: Error) {
+        if let failure = error as? KeepFailure {
+            self = failure
+        } else if case StoreError.full = error {
+            self = .noSpace
+        } else {
+            self = .other
+        }
+    }
+}
+
 /// Keeper makes the copies a Kept set holds, so its photos stay after they are deleted from the
 /// library. It runs only in the app, since a photo may have to come from iCloud. Every copy
 /// starts provisional, and only a saved Kept set confirms it.
@@ -28,8 +53,8 @@ struct Keeper {
     struct Outcome: Equatable {
         /// Made holds the photos copied in this run, which a canceled editor deletes again.
         var made: Set<String> = []
-        /// Failed holds the photos that could not be copied and are tried again later.
-        var failed: Set<String> = []
+        /// Failed holds the photos that could not be copied, and why. They are tried again later.
+        var failed: [String: KeepFailure] = [:]
     }
 
     /// Run is one entry in the kept log, for measurement.
@@ -48,14 +73,14 @@ struct Keeper {
 
     /// Store is where copies are written.
     let store: Store
-    /// Load reads a photo, or returns nil when it cannot be fetched now.
-    let load: (String) async -> Original?
+    /// Load reads a photo, or throws a KeepFailure when it cannot be fetched now.
+    let load: (String) async throws -> Original
 
     /// Log records failures without photo contents.
     private static let log = Logger(subsystem: "com.dcadolph.matboard", category: "keep")
 
     /// Init makes a keeper that reads from the photo library unless load says otherwise.
-    init(store: Store, load: @escaping (String) async -> Original? = Keeper.original) {
+    init(store: Store, load: @escaping (String) async throws -> Original = Keeper.original) {
         self.store = store
         self.load = load
     }
@@ -74,23 +99,32 @@ struct Keeper {
             progress(kept, wanted.count)
             for id in wanted where have[id] == nil {
                 if Task.isCancelled { break }
-                let original = await load(id)
+                let made: Result<(photo: KeptPhoto, data: Data), KeepFailure>
+                do {
+                    made = .success(try Self.copy(try await load(id), id: id, places: places))
+                } catch {
+                    made = .failure(KeepFailure(error))
+                }
                 if Task.isCancelled { break }
-                guard let original, let copy = Self.copy(original, id: id, places: places) else {
-                    outcome.failed.insert(id)
+                guard case .success(let copy) = made else {
+                    if case .failure(let failure) = made { outcome.failed[id] = failure }
                     continue
                 }
                 do {
                     if try store.addKept(copy.photo, data: copy.data) { outcome.made.insert(id) }
                 } catch {
-                    outcome.failed.formUnion(wanted.filter { have[$0] == nil && !outcome.made.contains($0) })
+                    for id in wanted where have[id] == nil && !outcome.made.contains(id) && outcome.failed[id] == nil {
+                        outcome.failed[id] = KeepFailure(error)
+                    }
                     throw error
                 }
                 kept += 1
                 progress(kept, wanted.count)
             }
         } catch {
-            if outcome == Outcome() { outcome.failed = Set(ids) }
+            if outcome == Outcome() {
+                outcome.failed = Dictionary(ids.map { ($0, KeepFailure(error)) }) { first, _ in first }
+            }
             Self.log.error("keep failed: \(String(describing: error), privacy: .public)")
         }
         record(outcome)
@@ -114,7 +148,7 @@ struct Keeper {
                 tried.formUnion(batch)
                 let outcome = await keep(batch)
                 total.made.formUnion(outcome.made)
-                total.failed.formUnion(outcome.failed)
+                total.failed.merge(outcome.failed) { $1 }
                 try store.confirmKept()
             }
         } catch {
@@ -135,10 +169,16 @@ struct Keeper {
     }
 
     /// Original reads a photo from the library, from iCloud when needed.
-    static func original(_ id: String) async -> Original? {
-        guard !TestSwitches.on(TestSwitches.failCopies), let asset = Library.asset(id) else { return nil }
+    static func original(_ id: String) async throws -> Original {
+        if TestSwitches.on(TestSwitches.failCopies) { throw KeepFailure.other }
+        if TestSwitches.on(TestSwitches.failCloud) { throw KeepFailure.iCloud }
+        guard let asset = Library.asset(id) else {
+            // With limited access a photo that is not shared looks the same as a deleted one.
+            throw PhotoAccess.whole ? KeepFailure.other : .noAccess
+        }
         let target = size(width: asset.pixelWidth, height: asset.pixelHeight)
-        guard let image = await Library.loadImage(asset, target: target, network: true) else { return nil }
+        let answer = await Library.loadAnswer(asset, target: target, network: true)
+        guard let image = answer.image else { throw answer.cloud ? KeepFailure.iCloud : .other }
         let coordinate = asset.location?.coordinate
         return Original(
             image: image, date: asset.creationDate, latitude: coordinate?.latitude, longitude: coordinate?.longitude
@@ -157,9 +197,9 @@ struct Keeper {
     /// so keeping a photo never sends its location anywhere.
     private static func copy(
         _ original: Original, id: String, places: [String: String]
-    ) -> (photo: KeptPhoto, data: Data)? {
+    ) throws -> (photo: KeptPhoto, data: Data) {
         guard let image = shrink(original.image), let encoded = ImageFile.encode(image, heicQuality: heicQuality)
-        else { return nil }
+        else { throw KeepFailure.other }
         var place: String?
         if let latitude = original.latitude, let longitude = original.longitude {
             place = places[Library.placeKey(latitude: latitude, longitude: longitude)]

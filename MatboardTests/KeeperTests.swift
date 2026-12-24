@@ -50,7 +50,8 @@ final class KeeperTests: XCTestCase {
     private func makeKeeper(_ store: Store, _ loads: Loads) throws -> Keeper {
         let image = try image(40, 30)
         return Keeper(store: store) { id in
-            await loads.read(id) ? Keeper.Original(image: image, date: nil, latitude: nil, longitude: nil) : nil
+            guard await loads.read(id) else { throw KeepFailure.iCloud }
+            return Keeper.Original(image: image, date: nil, latitude: nil, longitude: nil)
         }
     }
 
@@ -98,7 +99,7 @@ final class KeeperTests: XCTestCase {
         _ = await keeper.keep(["a"])
         var seen: [[Int]] = []
         let outcome = await keeper.keep(["a", "b", "c", "d", "b"]) { seen.append([$0, $1]) }
-        XCTAssertEqual(outcome, Keeper.Outcome(made: ["b", "d"], failed: ["c"]))
+        XCTAssertEqual(outcome, Keeper.Outcome(made: ["b", "d"], failed: ["c": .iCloud]))
         XCTAssertEqual(seen, [[1, 4], [2, 4], [3, 4]])
         let counts = await loads.counts
         XCTAssertEqual(counts, ["a": 1, "b": 1, "c": 1, "d": 1])
@@ -112,7 +113,7 @@ final class KeeperTests: XCTestCase {
         let keeper = try makeKeeper(store, loads)
         try store.saveSets([set(["a", "b"]), set(["live"], keep: false)])
         let first = await keeper.keepMissing()
-        XCTAssertEqual(first, Keeper.Outcome(made: ["a"], failed: ["b"]))
+        XCTAssertEqual(first, Keeper.Outcome(made: ["a"], failed: ["b": .iCloud]))
         await loads.reconnect()
         let second = await keeper.keepMissing()
         XCTAssertEqual(second, Keeper.Outcome(made: ["b"]))
@@ -185,7 +186,7 @@ final class KeeperTests: XCTestCase {
         try FileManager.default.createDirectory(at: store.keptDirectory, withIntermediateDirectories: true)
         try Data("broken".utf8).write(to: url)
         let outcome = await (try makeKeeper(store, loads)).keep(["a", "b"])
-        XCTAssertEqual(outcome, Keeper.Outcome(failed: ["a", "b"]))
+        XCTAssertEqual(outcome, Keeper.Outcome(failed: ["a": .other, "b": .other]))
         let counts = await loads.counts
         XCTAssertEqual(counts, [:])
         XCTAssertEqual(try Data(contentsOf: url), Data("broken".utf8))
@@ -237,7 +238,7 @@ final class KeeperTests: XCTestCase {
         let store = makeStore()
         let chosen = (0..<min(3, assets.count)).map { assets.object(at: $0) }
         let outcome = await Keeper(store: store).keep(chosen.map(\.localIdentifier) + ["gone"])
-        XCTAssertEqual(outcome, Keeper.Outcome(made: Set(chosen.map(\.localIdentifier)), failed: ["gone"]))
+        XCTAssertEqual(outcome, Keeper.Outcome(made: Set(chosen.map(\.localIdentifier)), failed: ["gone": PhotoAccess.whole ? .other : .noAccess]))
         for asset in chosen {
             let photo = try XCTUnwrap(try store.kept()[asset.localIdentifier])
             let want = Keeper.size(width: asset.pixelWidth, height: asset.pixelHeight)

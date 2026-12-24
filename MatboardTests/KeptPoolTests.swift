@@ -105,7 +105,7 @@ final class KeptPoolTests: XCTestCase {
     /// TestGone checks which photos missing from the library stay in a set and its pool: only
     /// those a Kept set has a copy of.
     func testGone() async throws {
-        guard Library.readable, PHAsset.fetchAssets(with: .image, options: nil).count > 0 else {
+        guard PhotoAccess.readable, PHAsset.fetchAssets(with: .image, options: nil).count > 0 else {
             throw XCTSkip("no photos to read")
         }
         let tests: [(keep: Bool, wantLeft: Set<String>)] = [

@@ -6,6 +6,16 @@ enum StoreError: Error {
     case encode
     case decode
     case write
+    case full
+
+    /// Init tells a full disk from any other failed write.
+    init(writing error: Error) {
+        let failed = error as NSError
+        let cause = failed.userInfo[NSUnderlyingErrorKey] as? NSError
+        let full = (error as? CocoaError)?.code == .fileWriteOutOfSpace
+            || [failed, cause].contains { $0?.domain == NSPOSIXErrorDomain && $0?.code == Int(ENOSPC) }
+        self = full ? .full : .write
+    }
 }
 
 /// Store reads and writes Matboard's shared files in the app group container, the only channel
@@ -74,7 +84,7 @@ struct Store: Sendable {
             try data.write(to: url, options: .atomic)
         } catch {
             Self.log.error("save failed: \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            throw StoreError.write
+            throw StoreError(writing: error)
         }
     }
 

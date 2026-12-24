@@ -7,6 +7,7 @@ import UIKit
 struct HomeView: View {
     /// Cards asks the root to show the first-run cards.
     var showCards: (CardsRequest) -> Void
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         TabView {
@@ -16,6 +17,10 @@ struct HomeView: View {
                 .tabItem { Label("Sets", systemImage: "photo.stack") }
             PresetsTab()
                 .tabItem { Label("Presets", systemImage: "slider.horizontal.3") }
+        }
+        .sheet(item: $model.draft) { set in
+            SetEditorView(set: set)
+                .environmentObject(model)
         }
     }
 }
@@ -86,7 +91,7 @@ struct WidgetsTab: View {
                     HStack(spacing: 16) {
                         Button("Add photos") { presentLimitedLibraryPicker() }
                             .buttonStyle(.bordered)
-                        Button("Allow all photos") { openSettings() }
+                        Button("Allow all photos", action: openSettings)
                             .buttonStyle(.borderless)
                             .font(.subheadline)
                     }
@@ -102,7 +107,7 @@ struct WidgetsTab: View {
         default:
             Section {
                 Text("Matboard cannot see your photos. Turn on access in Settings to fill your widgets.")
-                Button("Open Settings") { openSettings() }
+                Button("Open Settings", action: openSettings)
             } header: {
                 Text("Photo access")
             }
@@ -169,12 +174,6 @@ struct WidgetsTab: View {
                 .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
             }
         }
-    }
-
-    /// OpenSettings opens Matboard's page in Settings.
-    private func openSettings() {
-        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
-        UIApplication.shared.open(url)
     }
 }
 
@@ -314,7 +313,9 @@ struct SetsTab: View {
                             Text(set.name)
                             Spacer()
                             let count = model.readableCount(set)
-                            Text(count == 1 ? "1 photo" : "\(count) photos")
+                            Text(count == 0 && !model.granted
+                                ? "Needs photo access"
+                                : count == 1 ? "1 photo" : "\(count) photos")
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -330,7 +331,6 @@ struct SetsTab: View {
                     }
                 }
                 Button {
-                    if model.status == .notDetermined { model.requestAccess() }
                     editing = PhotoSet(id: UUID(), name: "", items: [])
                 } label: {
                     Label("New set", systemImage: "plus")
@@ -387,6 +387,13 @@ struct PresetsTab: View {
             }
         }
     }
+}
+
+/// OpenSettings opens Matboard's page in Settings.
+@MainActor
+func openSettings() {
+    guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+    UIApplication.shared.open(url)
 }
 
 /// FamilyName names a widget size.

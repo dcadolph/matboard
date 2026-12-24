@@ -3,15 +3,6 @@ import XCTest
 /// KeptFlowTests walk through what happens to a Kept set when Photos no longer has its photos, or
 /// Matboard may not see them.
 final class KeptFlowTests: UITestCase {
-    /// Springboard is the Home Screen.
-    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-
-    override func setUp() {
-        continueAfterFailure = false
-        // An earlier run may have left access limited or denied, so every walk answers the prompt.
-        XCUIApplication().resetAuthorizationStatus(for: .photos)
-    }
-
     /// Tap touches a point on the Home Screen, given as fractions of its width and height. Label
     /// lookups are slow and unreliable there.
     private func tap(_ x: Double, _ y: Double, hold: TimeInterval = 0.1) {
@@ -118,13 +109,24 @@ final class KeptFlowTests: UITestCase {
         sleep(2)
     }
 
-    /// TestCloudMark checks that a photo that could not be copied shows the cloud mark, and that
-    /// the next launch copies it.
+    /// TestCloudMark checks that only photos iCloud could not hand over show the cloud mark, that the
+    /// line says why nothing is kept, and that the next launch copies them.
     func testCloudMark() {
         var app = open(TestSwitch.resetSets, TestSwitch.failCopies)
+        startSet(app, "Unknown") { Array($0.prefix(2)) }
+        flipKeep(app)
+        let none = keptLine(app, "No photos kept yet.")
+        XCTAssertTrue(none.waitForExistence(timeout: 20))
+        XCTAssertTrue(none.label.hasSuffix("Matboard will try them again the next time you open it."), none.label)
+        app.swipeDown()
+        XCTAssertFalse(app.descendants(matching: .any)["Not kept yet"].exists)
+        app.terminate()
+
+        app = open(TestSwitch.resetSets, TestSwitch.failCloud)
         startSet(app, "Clouds") { Array($0.prefix(2)) }
         flipKeep(app)
-        XCTAssertTrue(keptLine(app, "0 photos kept").waitForExistence(timeout: 20))
+        XCTAssertTrue(none.waitForExistence(timeout: 20))
+        XCTAssertTrue(none.label.hasSuffix("when it can reach iCloud."), none.label)
         app.swipeDown()
         let marks = app.descendants(matching: .any).matching(identifier: "Not kept yet")
         XCTAssertTrue(marks.firstMatch.waitForExistence(timeout: 5))
@@ -184,9 +186,7 @@ final class KeptFlowTests: UITestCase {
         app = XCUIApplication()
         app.launchArguments = ["-seenFirstRun", "YES"]
         app.launch()
-        // Matboard asks at launch when it has a widget, and otherwise when the button is tapped.
-        let limit = springboard.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Limit Access'")).firstMatch
-        if !limit.waitForExistence(timeout: 5) { app.buttons["Choose photos"].tap() }
+        app.buttons["Choose photos"].tap()
         press(springboard, "Limit Access")
         let cells = waitForPickerCells(app)
         tapCenter(cells[0])
@@ -204,9 +204,15 @@ final class KeptFlowTests: UITestCase {
     /// TestDeletedPhoto keeps a photo, puts it in a widget, deletes it from Photos, and checks
     /// that the widget and the set still have it. It then resizes the widget, which must draw the
     /// photo again from the copy. iOS ignores a widget's settings in a build signed without a team.
-    func testDeletedPhoto() {
+    func testDeletedPhoto() { checkDeletedPhoto(TestSwitch.addPhoto) }
+
+    /// TestDeletedLargePhoto does the same with a 48 megapixel photo.
+    func testDeletedLargePhoto() { checkDeletedPhoto(TestSwitch.addLargePhoto) }
+
+    /// CheckDeletedPhoto runs the deletion walk with the photo a launch switch adds.
+    private func checkDeletedPhoto(_ addPhoto: String) {
         executionTimeAllowance = 600
-        let app = open(TestSwitch.resetSets, TestSwitch.addPhoto)
+        let app = open(TestSwitch.resetSets, addPhoto)
         let today = Date().formatted(Date.FormatStyle(locale: Locale(identifier: "en_US")).month(.wide).day(.twoDigits))
         startSet(app, "Beach") { cells in Array(cells.filter { $0.label.contains(today) }.prefix(1)) }
         flipKeep(app)
@@ -236,10 +242,14 @@ final class KeptFlowTests: UITestCase {
 enum TestSwitch {
     /// ResetSets removes every set and kept copy.
     static let resetSets = "--reset-sets"
-    /// AddPhoto saves one plain orange photo, taken now.
+    /// AddPhoto saves one detailed 12 megapixel photo with an orange band, taken now.
     static let addPhoto = "--add-photo"
+    /// AddLargePhoto saves the same photo at 48 megapixels.
+    static let addLargePhoto = "--add-large-photo"
     /// FailCopies makes every copy fail.
     static let failCopies = "--fail-copies"
+    /// FailCloud makes every copy fail as when iCloud cannot be reached.
+    static let failCloud = "--fail-cloud"
     /// AskEarly asks about space as soon as anything is kept.
     static let askEarly = "--ask-early"
 }

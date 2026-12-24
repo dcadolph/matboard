@@ -117,6 +117,9 @@ final class KeepSession: ObservableObject {
     /// Progress is how many photos are kept so far and how many there are, or nil when idle.
     @Published private(set) var progress: (done: Int, total: Int)?
 
+    /// Failures holds the photos the last run could not copy, and why.
+    @Published private(set) var failures: [String: KeepFailure] = [:]
+
     /// Made holds the photos copied since the editor opened.
     private(set) var made: Set<String> = []
     /// Keeper makes the copies.
@@ -138,6 +141,7 @@ final class KeepSession: ObservableObject {
         round += 1
         let mine = round
         progress = nil
+        failures = [:]
         running = Task {
             await previous?.value
             guard !Task.isCancelled else { return }
@@ -151,6 +155,7 @@ final class KeepSession: ObservableObject {
             guard round == mine else { return }
             running = nil
             progress = nil
+            failures = outcome.failed
         }
     }
 

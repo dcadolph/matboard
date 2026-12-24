@@ -86,7 +86,7 @@ struct ViewerView: View {
     /// Show loads one photo and its favorite flag.
     private func show(assetID: String) async {
         image = nil
-        let asset = Library.readable ? Library.asset(assetID) : nil
+        let asset = Library.asset(assetID)
         favorite = asset?.isFavorite ?? false
         inLibrary = asset != nil
         let screen = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen
@@ -107,7 +107,7 @@ struct ViewerView: View {
     /// ToggleFavorite flips the photo's favorite flag in Photos.
     private func toggleFavorite() {
         let assetID = items.isEmpty ? target.assetID : items[position].assetID
-        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject else { return }
+        guard let asset = Library.asset(assetID) else { return }
         let wanted = !favorite
         PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest(for: asset).isFavorite = wanted

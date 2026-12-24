@@ -2,6 +2,15 @@ import XCTest
 
 /// UITestCase holds the steps the UI walks share.
 class UITestCase: XCTestCase {
+    /// Springboard is the Home Screen, which also shows system prompts.
+    let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+
+    override func setUp() {
+        continueAfterFailure = false
+        // An earlier walk may have left access limited or denied.
+        XCUIApplication().resetAuthorizationStatus(for: .photos)
+    }
+
     /// Snap attaches a screenshot of the app under name.
     func snap(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
@@ -10,27 +19,14 @@ class UITestCase: XCTestCase {
         add(shot)
     }
 
-    /// AllowPhotos taps the system prompt's full-access button, wherever the system hosts it, and
-    /// reports whether it was there within the given number of seconds.
+    /// AllowPhotos taps the system question's full-access button, and reports whether it was there
+    /// within the given number of seconds.
     @discardableResult
-    func allowPhotos(_ app: XCUIApplication, seconds: Int = 8) -> Bool {
-        let full = NSPredicate(format: "label CONTAINS[c] 'Full Access' OR label CONTAINS[c] 'All Photos'")
-        let hosts = [
-            app,
-            XCUIApplication(bundleIdentifier: "com.apple.springboard"),
-            XCUIApplication(bundleIdentifier: "com.apple.PhotosUIPrivate.PhotosPosterProvider"),
-        ]
-        for _ in 0..<seconds {
-            for host in hosts {
-                let button = host.buttons.matching(full).firstMatch
-                if button.exists {
-                    button.tap()
-                    return true
-                }
-            }
-            sleep(1)
-        }
-        return false
+    func allowPhotos(seconds: TimeInterval = 10) -> Bool {
+        let button = springboard.buttons["Allow Full Access"]
+        guard button.waitForExistence(timeout: seconds) else { return false }
+        button.tap()
+        return true
     }
 
     /// DismissKeyboardTip closes the one-time keyboard tip that covers the screen on a fresh device.
@@ -53,9 +49,9 @@ class UITestCase: XCTestCase {
             .filter { $0.frame.width < 200 && $0.frame.minY > 100 }
     }
 
-    /// WaitForPickerCells waits up to ten seconds for Apple's picker to show at least two photos.
+    /// WaitForPickerCells waits up to 40 seconds for Apple's picker to show at least two photos.
     func waitForPickerCells(_ app: XCUIApplication) -> [XCUIElement] {
-        for _ in 0..<20 {
+        for _ in 0..<80 {
             let cells = pickerCells(app)
             if cells.count >= 2 { return cells }
             usleep(500_000)
@@ -69,6 +65,13 @@ class UITestCase: XCTestCase {
         let visible = app.buttons.matching(identifier: "Continue").allElementsBoundByIndex.first { $0.isHittable }
         XCTAssertNotNil(visible, "no Continue button on screen")
         visible?.tap()
+    }
+
+    /// Reach scrolls down until element can be touched. At the largest text size little fits on a
+    /// screen.
+    func reach(_ app: XCUIApplication, _ element: XCUIElement) {
+        _ = element.waitForExistence(timeout: 2)
+        for _ in 0..<8 where !(element.exists && element.isHittable) { app.swipeUp() }
     }
 
     /// KeptLine finds the line under the Keep switch that starts with text.
@@ -91,11 +94,8 @@ class UITestCase: XCTestCase {
         app.launch()
         XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 20))
         if app.buttons["Choose photos"].waitForExistence(timeout: 2) {
-            // The prompt can come up on its own, and a tap on the app would then dismiss it.
-            if !allowPhotos(app, seconds: 3) {
-                app.buttons["Choose photos"].tap()
-                allowPhotos(app)
-            }
+            app.buttons["Choose photos"].tap()
+            allowPhotos()
             XCTAssertTrue(app.buttons["Choose photos"].waitForNonExistence(timeout: 10), "no photo access")
         }
         return app
@@ -106,9 +106,11 @@ class UITestCase: XCTestCase {
     func startSet(_ app: XCUIApplication, _ name: String, choose: ([XCUIElement]) -> [XCUIElement]) {
         app.tabBars.buttons["Sets"].tap()
         app.buttons["New set"].tap()
+        reach(app, app.textFields.firstMatch)
         app.textFields.firstMatch.tap()
         dismissKeyboardTip(app)
         app.textFields.firstMatch.typeText(name + "\n")
+        reach(app, app.buttons["Add photos"])
         app.buttons["Add photos"].tap()
         let chosen = choose(waitForPickerCells(app))
         XCTAssertFalse(chosen.isEmpty, "no photo to choose")

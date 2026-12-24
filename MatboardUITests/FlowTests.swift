@@ -41,8 +41,7 @@ final class FlowTests: UITestCase {
         app.navigationBars["Storage"].buttons.firstMatch.tap()
     }
 
-    /// TestFirstRun walks the first-run cards, grants access, and looks at the tabs. On a fresh
-    /// simulator it runs before TestKeptSet, which needs the access.
+    /// TestFirstRun walks the first-run cards, grants access, and looks at the tabs.
     func testFirstRun() {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-first-run"]
@@ -55,7 +54,7 @@ final class FlowTests: UITestCase {
         let allow = app.buttons["Allow Photos"]
         if allow.exists {
             allow.tap()
-            allowPhotos(app)
+            allowPhotos()
         }
         XCTAssertTrue(app.staticTexts["All set"].waitForExistence(timeout: 8))
         snap(app, "2b-card-access-answered")
@@ -92,10 +91,7 @@ final class FlowTests: UITestCase {
 
     /// TestKeptSet makes a two-photo set, keeps it, and checks what asks before copies go.
     func testKeptSet() {
-        let app = XCUIApplication()
-        app.launchArguments = ["-seenFirstRun", "YES", "--reset-sets"]
-        app.launch()
-        XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 10))
+        let app = open(TestSwitch.resetSets)
         app.tabBars.buttons["Sets"].tap()
         snap(app, "6-sets-empty")
         app.buttons["New set"].tap()

@@ -50,7 +50,7 @@ extension Store {
                 try FileManager.default.createDirectory(at: keptDirectory, withIntermediateDirectories: true)
                 try data.write(to: url, options: .atomic)
             } catch {
-                throw StoreError.write
+                throw StoreError(writing: error)
             }
             index[photo.assetID] = photo
             do {

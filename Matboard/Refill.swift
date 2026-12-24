@@ -188,7 +188,7 @@ final class Refill {
     /// photos Kept sets still lack. It returns how many tasks the pass finished.
     func background(budget: Int?) async -> Int {
         let finished = await widgetPass(budget: budget)
-        guard Library.readable else { return finished }
+        guard PhotoAccess.readable else { return finished }
         await Keeper(store: .shared).keepMissing(limit: budget)
         return finished
     }
@@ -213,7 +213,7 @@ final class Refill {
                   case .ready(let spec) = intent.resolve(family: family, store: store, calendar: calendar)
             else { continue }
             let copies = (try? Library.copies(spec, store: store)) ?? [:]
-            guard Library.readable || !copies.isEmpty else { continue }
+            guard PhotoAccess.readable || !copies.isEmpty else { continue }
             widgets.append((family, spec, intent.start ?? 0))
         }
         let jobs = Self.jobs(widgets)

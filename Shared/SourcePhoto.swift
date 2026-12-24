@@ -87,15 +87,6 @@ struct Candidates {
 }
 
 extension Library {
-    /// Readable reports whether Matboard may read any photos from the library.
-    static var readable: Bool {
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
-        return status == .authorized || status == .limited
-    }
-
-    /// Whole reports whether Matboard sees the whole library, so a photo it cannot find is deleted.
-    static var whole: Bool { PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized }
-
     /// Copies returns the kept copies a pool draws from, by asset identifier. It is empty for
     /// anything but a Kept set, and throws when the copies cannot be listed.
     static func copies(_ spec: PoolSpec, store: Store) throws -> [String: KeptPhoto] {
@@ -117,7 +108,7 @@ extension Library {
     static func available(_ set: PhotoSet, keepHidden: Bool = false, store: Store) -> Set<String>? {
         guard let copies = try? copies(set, store: store) else { return nil }
         let rest = set.items.map(\.assetID).filter { copies[$0] == nil }
-        return Set(copies.keys).union(readable ? present(rest, keepHidden: keepHidden) : [])
+        return Set(copies.keys).union(PhotoAccess.readable ? present(rest, keepHidden: keepHidden) : [])
     }
 
     /// Photos returns a set's photos: the kept copy where there is one, and the library's photo
@@ -126,10 +117,8 @@ extension Library {
         let copies = try copies(set, store: store)
         var photos = copies.values.map { SourcePhoto.kept($0) }
         let rest = set.items.map(\.assetID).filter { copies[$0] == nil }
-        if !rest.isEmpty, readable {
-            PHAsset.fetchAssets(withLocalIdentifiers: rest, options: nil).enumerateObjects { asset, _, _ in
-                photos.append(.asset(asset))
-            }
+        PhotoAccess.assets(ids: rest).enumerateObjects { asset, _, _ in
+            photos.append(.asset(asset))
         }
         return photos
     }
@@ -138,7 +127,7 @@ extension Library {
     static func photo(_ id: String, spec: PoolSpec, store: Store) -> SourcePhoto? {
         guard let copies = try? copies(spec, store: store) else { return nil }
         if let copy = copies[id] { return .kept(copy) }
-        return readable ? asset(id).map { .asset($0) } : nil
+        return asset(id).map { .asset($0) }
     }
 
     /// Load reads a photo at a size that covers target, from iCloud when needed.

@@ -68,9 +68,9 @@ enum QuickFill {
             store.appendDiagnostic(run, log: "extension")
         }
         run.peakBytes = run.startBytes
-        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let status = PhotoAccess.status
         let copies = (try? Library.copies(spec, store: store)) ?? [:]
-        guard status == .authorized || status == .limited || !copies.isEmpty else {
+        guard PhotoAccess.allowsReading(status) || !copies.isEmpty else {
             run.readable = false
             run.result = "no library access in the widget: status \(status.rawValue)"
             return .notReady

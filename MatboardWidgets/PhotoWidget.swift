@@ -110,13 +110,15 @@ struct PhotoProvider: AppIntentTimelineProvider {
             }
         }
         guard let manifest, !manifest.items.isEmpty else {
-            if outcome == .nothingMatches {
+            let readable = PhotoAccess.readable
+            if outcome == .nothingMatches, readable {
                 return message(Self.noMatch, retry: true)
             }
             if let borrowed = borrow(spec, configuration: configuration, family: family, store: store, now: now) {
                 build.shown = "borrowed"
                 return ([borrowed], .after(now.addingTimeInterval(Self.retry)))
             }
+            guard readable else { return message(Self.needsAccess) }
             return message(Self.needsPrepare, link: Links.prepare(poolKey: key), retry: true)
         }
         let offset = ((try? store.state(key))?.offset ?? 0) + (configuration.start ?? 0)

@@ -1,0 +1,48 @@
+import Photos
+
+/// PhotoAccess is the one way to Photos. iOS shows its access prompt by itself the first time an app
+/// reads the library, so every read goes through here and finds nothing until access was given.
+/// Only AppModel.requestAccessNow asks for access.
+enum PhotoAccess {
+    /// Status is the current access. Reading it never shows the prompt.
+    static var status: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
+
+    /// Readable reports whether Matboard may read any photos from the library.
+    static var readable: Bool { allowsReading(status) }
+
+    /// Whole reports whether Matboard sees the whole library, so a photo it cannot find is deleted.
+    static var whole: Bool { status == .authorized }
+
+    /// AllowsReading reports whether a status lets Matboard read any photos.
+    static func allowsReading(_ status: PHAuthorizationStatus) -> Bool {
+        status == .authorized || status == .limited
+    }
+
+    /// Assets returns the photos matching options.
+    static func assets(_ options: PHFetchOptions?) -> PHFetchResult<PHAsset> {
+        readable ? PHAsset.fetchAssets(with: options) : PHFetchResult()
+    }
+
+    /// Assets returns the photos with the given local identifiers.
+    static func assets(ids: [String], _ options: PHFetchOptions? = nil) -> PHFetchResult<PHAsset> {
+        readable && !ids.isEmpty ? PHAsset.fetchAssets(withLocalIdentifiers: ids, options: options) : PHFetchResult()
+    }
+
+    /// Assets returns an album's photos.
+    static func assets(in album: PHAssetCollection, _ options: PHFetchOptions?) -> PHFetchResult<PHAsset> {
+        readable ? PHAsset.fetchAssets(in: album, options: options) : PHFetchResult()
+    }
+
+    /// Album returns the album with a local identifier.
+    static func album(_ id: String) -> PHAssetCollection? {
+        guard readable else { return nil }
+        return PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject
+    }
+
+    /// Albums returns the albums of one kind.
+    static func albums(
+        _ type: PHAssetCollectionType, _ subtype: PHAssetCollectionSubtype
+    ) -> PHFetchResult<PHAssetCollection> {
+        readable ? PHAssetCollection.fetchAssetCollections(with: type, subtype: subtype, options: nil) : PHFetchResult()
+    }
+}

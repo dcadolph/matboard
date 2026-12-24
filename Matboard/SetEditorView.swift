@@ -26,7 +26,7 @@ enum SetMerge {
     /// Unseen counts the photos in ids that the library will not hand to Matboard.
     static func unseen(_ ids: [String]) -> Int {
         guard !ids.isEmpty else { return 0 }
-        return ids.count - PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).count
+        return ids.count - PhotoAccess.assets(ids: ids).count
     }
 }
 
@@ -47,6 +47,8 @@ func presentLimitedLibraryPicker(done: @escaping () -> Void = {}) {
 struct SetEditorView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    /// Phase tells when the owner comes back from Settings.
+    @Environment(\.scenePhase) private var phase
     /// Set is the set being edited.
     @State var set: PhotoSet
     /// Picking shows Apple's photo picker.
@@ -76,12 +78,17 @@ struct SetEditorView: View {
     /// Large is the photos to leave out if the owner stops at the 1 GB question. It is empty when
     /// the question is about the switch.
     @State private var large: Set<String>?
+    /// Away is true while the app is in the background.
+    @State private var away = false
     /// Discarding asks before a swipe down throws changes away.
     @State private var discarding = false
 
     var body: some View {
         NavigationStack {
             Form {
+                if let card = AccessCard(model.status) {
+                    accessSection(card)
+                }
                 Section("Name") {
                     TextField("Family, Trips, Favorites", text: $set.name)
                 }
@@ -91,7 +98,10 @@ struct SetEditorView: View {
                             ? "1 photo in this set isn't shared with Matboard."
                             : "\(unseen) photos in this set aren't shared with Matboard.")
                         Button("Add photos") {
-                            presentLimitedLibraryPicker { measure() }
+                            presentLimitedLibraryPicker {
+                                measure()
+                                copyIfKept()
+                            }
                         }
                     }
                 }
@@ -112,7 +122,7 @@ struct SetEditorView: View {
                             }
                         }
                     } header: {
-                        if !whole {
+                        if !whole, model.granted {
                             Text(onlyHereItems.count == 1
                                 ? "Matboard can't see this in Photos. It may be deleted, or not shared with Matboard."
                                 : "Matboard can't see these in Photos. They may be deleted, or not shared with Matboard.")
@@ -122,7 +132,9 @@ struct SetEditorView: View {
                     }
                 }
                 Section {
-                    if !gridItems.isEmpty {
+                    if !gridItems.isEmpty, !model.granted {
+                        Text(AccessCard.picked(gridItems.count))
+                    } else if !gridItems.isEmpty {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 4)], spacing: 4) {
                             ForEach(gridItems, id: \.assetID) { item in
                                 Thumbnail(assetID: item.assetID, side: 80)
@@ -136,7 +148,7 @@ struct SetEditorView: View {
                                         }
                                     }
                                     .overlay(alignment: .bottomTrailing) {
-                                        if set.isKept, keeping.progress == nil, !copied.contains(item.assetID) {
+                                        if showsCloud(item.assetID) {
                                             Image(systemName: "icloud")
                                                 .font(.caption2)
                                                 .padding(3)
@@ -170,17 +182,22 @@ struct SetEditorView: View {
                             .foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("Tap a photo to choose the point its crop keeps in view. Touch and hold to remove it.")
+                    if model.granted {
+                        Text("Tap a photo to choose the point its crop keeps in view. Touch and hold to remove it.")
+                    }
                 }
                 Section {
                     Toggle(isOn: Binding(get: { set.isKept }, set: setKeep)) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Keep copies in Matboard")
-                            Text("These stay in Matboard even if you delete them from Photos.")
+                            Text(keepBlocked
+                                ? "Needs photo access."
+                                : "These stay in Matboard even if you delete them from Photos.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    .disabled(keepBlocked)
                     if set.isKept, !set.items.isEmpty {
                         Text(keepText)
                             .font(.footnote)
@@ -227,7 +244,19 @@ struct SetEditorView: View {
             }
             .onChange(of: keeping.progress == nil) { measure() }
             .onChange(of: set.items) { measure() }
-            .onChange(of: model.status) { measure() }
+            .onChange(of: model.status) {
+                measure()
+                copyIfKept()
+            }
+            .onChange(of: model.usedBytes) { measure() }
+            .onChange(of: phase) { _, now in
+                if now == .background { away = true }
+                // The editor outlived the trip to Settings, so the draft is not needed.
+                if now == .active, away {
+                    away = false
+                    model.store.dropDraft()
+                }
+            }
             .photosPicker(
                 isPresented: $picking, selection: $selection, maxSelectionCount: nil,
                 selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current,
@@ -252,6 +281,7 @@ struct SetEditorView: View {
             }
             .onAppear {
                 measure()
+                if changed { copyIfKept() }
             }
             .sheet(item: Binding(
                 get: { focusing.map { FocusTarget(item: $0) } },
@@ -275,7 +305,7 @@ extension SetEditorView {
         let result = SetMerge.apply(set.items, chosen: chosen, unlisted: onlyHere)
         set.items = result.items
         let added = Set(result.items.map(\.assetID)).subtracting(before)
-        if set.isKept, !added.isEmpty {
+        if set.isKept, model.granted, !added.isEmpty {
             if tooLarge { large = added } else { copyIfKept() }
         }
         guard !result.removed.isEmpty else { return }
@@ -313,29 +343,67 @@ extension SetEditorView {
         return saved.name != set.name || saved.items != set.items || saved.isKept != set.isKept
     }
 
-    /// KeepText says how copying is going, or what is kept.
-    private var keepText: String {
-        if let progress = keeping.progress {
-            return "Keeping \(progress.done) of \(progress.total)"
+    /// AccessSection is the card that says why Matboard cannot see the photos.
+    private func accessSection(_ card: AccessCard) -> some View {
+        Section {
+            Text(card.text)
+            if let action = card.action {
+                Button(action.title) {
+                    switch action {
+                    case .ask:
+                        model.requestAccess()
+                    case .openSettings:
+                        if changed { model.saveDraft(set) }
+                        openSettings()
+                    }
+                }
+            }
         }
-        let count = Set(set.items.map(\.assetID)).intersection(copied).count
-        return "\(count == 1 ? "1 photo" : "\(count) photos") kept, \(byteText(keptBytes))"
+    }
+
+    /// KeepBlocked is true while Keep is off and could not copy anything, so it may not be turned
+    /// on. Before access was ever asked for, turning it on asks.
+    private var keepBlocked: Bool { !set.isKept && !model.granted && model.status != .notDetermined }
+
+    /// ShowsCloud reports whether a photo has no copy because iCloud could not be reached.
+    private func showsCloud(_ id: String) -> Bool {
+        set.isKept && model.granted && keeping.progress == nil && !copied.contains(id) && failure(id) == .iCloud
+    }
+
+    /// Failure is why a photo has no copy, when known.
+    private func failure(_ id: String) -> KeepFailure? { keeping.failures[id] ?? model.keepFailures[id] }
+
+    /// KeepText says how copying is going, or what is kept and why the rest is not.
+    private var keepText: String {
+        let ids = Set(set.items.map(\.assetID))
+        let missing = ids.subtracting(copied)
+        let reason = model.granted && unseen == 0 ? missing.compactMap(failure).min() : .noAccess
+        return KeepLine.text(
+            kept: ids.count - missing.count, total: ids.count, bytes: keptBytes, progress: keeping.progress,
+            failure: reason
+        )
     }
 
     /// Measure reads again which photos have copies, which the library lacks, and their size.
     private func measure() {
         let ids = Set(set.items.map(\.assetID))
         copied = model.copied()
-        whole = Library.whole
+        whole = PhotoAccess.whole
         let mine = ids.intersection(copied)
         onlyHere = mine.subtracting(model.inLibrary(mine))
         keptBytes = set.isKept ? model.store.keptBytes(ids) : 0
         unseen = model.status == .limited ? SetMerge.unseen(Array(ids.subtracting(copied))) : 0
     }
 
-    /// SetKeep turns Keep on or off in the editor. Copying starts at once, and nothing is deleted
-    /// before Save.
+    /// SetKeep turns Keep on or off in the editor, asking for access first when that never happened.
+    /// Copying starts at once, and nothing is deleted before Save.
     private func setKeep(_ keep: Bool) {
+        if keep, model.status == .notDetermined {
+            Task {
+                if PhotoAccess.allowsReading(await model.requestAccessNow()) { setKeep(true) }
+            }
+            return
+        }
         set.keep = keep
         if !keep {
             Task { await keeping.stop() }
@@ -346,9 +414,9 @@ extension SetEditorView {
         }
     }
 
-    /// CopyIfKept copies the photos of a Kept set that have no copy yet.
+    /// CopyIfKept copies the photos of a Kept set that have no copy yet. Without access it waits.
     private func copyIfKept() {
-        guard set.isKept, !set.items.isEmpty else { return }
+        guard set.isKept, model.granted, !set.items.isEmpty else { return }
         keeping.start(set.items.map(\.assetID))
     }
 
@@ -365,12 +433,14 @@ extension SetEditorView {
         if set.name.trimmingCharacters(in: .whitespaces).isEmpty {
             set.name = "My photos"
         }
+        model.store.dropDraft()
         model.saveSet(set, made: keeping.made)
         dismiss()
     }
 
     /// Discard closes the editor and deletes only the copies made since it opened.
     private func discard() {
+        model.store.dropDraft()
         Task { await keeping.cancel() }
         dismiss()
     }
@@ -556,7 +626,7 @@ enum PhotoLoader {
     static func image(
         assetID: String, side: CGFloat, fast: Bool = false, store: Store = .shared
     ) async -> UIImage? {
-        guard Library.readable, let asset = Library.asset(assetID) else {
+        guard let asset = Library.asset(assetID) else {
             guard let copy = (try? store.kept())?[assetID] else { return nil }
             let target = CGSize(width: side, height: side)
             return Library.loadKept(copy, target: target, store: store).map { UIImage(cgImage: $0) }
