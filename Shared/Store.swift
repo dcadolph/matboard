@@ -4,6 +4,9 @@ import os
 /// StoreError lists what can go wrong reading or writing shared files.
 enum StoreError: Error {
     case encode
+    /// Read is a file that could not be read, which may pass.
+    case read
+    /// Decode is a file that was read but makes no sense, which means it is damaged.
     case decode
     case write
     case full
@@ -54,8 +57,8 @@ struct Store: Sendable {
     func load<T: Decodable>(_ type: T.Type, _ path: String) throws -> T? {
         let url = root.appendingPathComponent(path)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let data = try read(url)
         do {
-            let data = try Data(contentsOf: url)
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             return try decoder.decode(T.self, from: data)
@@ -63,6 +66,30 @@ struct Store: Sendable {
             Self.log.error("load failed: \(path, privacy: .public): \(error.localizedDescription, privacy: .public)")
             throw StoreError.decode
         }
+    }
+
+    /// Read returns a file's bytes.
+    private func read(_ url: URL) throws -> Data {
+        do {
+            return try Data(contentsOf: url)
+        } catch {
+            let name = url.lastPathComponent
+            Self.log.error("read failed: \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            throw StoreError.read
+        }
+    }
+
+    /// StartOver replaces a damaged settings file with value, once a copy of it is set aside beside
+    /// it. When either step fails the damaged file stays as it was.
+    func startOver<T: Encodable>(_ value: T, _ name: String) throws {
+        let config = root.appendingPathComponent("config")
+        let data = try read(config.appendingPathComponent("\(name).json"))
+        do {
+            try data.write(to: config.appendingPathComponent("\(name)-damaged.json"), options: .atomic)
+        } catch {
+            throw StoreError(writing: error)
+        }
+        try save(value, "config/\(name).json")
     }
 
     /// Save encodes value to path, replacing the old file in one step.

@@ -24,6 +24,10 @@ enum TestSwitches {
     static let missSome = "--miss-some"
     /// MissAll puts photos that do not exist in place of every set's own.
     static let missAll = "--miss-all"
+    /// BreakSets damages the saved list of sets.
+    static let breakSets = "--break-sets"
+    /// BreakPresets damages the saved list of presets.
+    static let breakPresets = "--break-presets"
 
     /// On reports whether the app was launched with a switch.
     static func on(_ name: String) -> Bool {
@@ -43,6 +47,9 @@ enum TestSwitches {
             try? store.removeKept(Set(((try? store.kept()) ?? [:]).keys))
         }
         if on(missSome) || on(missAll) { losePhotos(store, all: on(missAll)) }
+        for (argument, kind) in [(breakSets, Problem.Kind.set), (breakPresets, .preset)] where on(argument) {
+            try? store.save("broken", "config/\(kind.file).json")
+        }
         if on(addPhoto) {
             Task { await savePhoto(CGSize(width: 4032, height: 3024)) }
         }

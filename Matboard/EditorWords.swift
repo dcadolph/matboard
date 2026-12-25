@@ -108,6 +108,9 @@ struct Problem: Equatable {
     enum Kind: String {
         case set
         case preset
+
+        /// File is the name of the settings file that holds them all.
+        var file: String { return self == .set ? "sets" : "presets" }
     }
 
     /// Title says what did not happen.
@@ -119,6 +122,26 @@ struct Problem: Equatable {
     static let unreadable = Problem(
         title: "Matboard couldn't read your sets and presets", message: "Close Matboard and open it again."
     )
+
+    /// NotStartedOver says a damaged list could not be replaced.
+    static let notStartedOver = Problem(
+        title: "Matboard couldn't start over", message: "Something went wrong. Try again."
+    )
+
+    /// Damaged says a saved list cannot be opened, and what starting over does. Kept is true when
+    /// kept copies would go into a new set.
+    static func damaged(_ kind: Kind, kept: Bool) -> Problem {
+        var message = "Matboard can't open it. You can start over with an empty list and make your \(kind.file) again."
+        switch kind {
+        case .set:
+            message += " Your photos in Photos aren't affected. Widgets that show a set will need a new one."
+            if kept { message += " Photos Matboard kept will be in a set called \(AppModel.keptPhotosName)." }
+        case .preset:
+            message += " Your sets and photos aren't affected."
+                + " Widgets that use a preset will use their own settings until you choose a new one."
+        }
+        return Problem(title: "Matboard's list of \(kind.file) is damaged", message: message)
+    }
 
     /// NotSaved words a failed Save.
     static func notSaved(_ kind: Kind, _ error: Error, device: String = deviceName) -> Problem {
@@ -145,6 +168,20 @@ extension View {
         ) { _ in
             Button("OK", role: .cancel) {}
         } message: { Text($0.message) }
+    }
+}
+
+/// DamagedList takes the place of a list that cannot be opened, with a way to start over.
+struct DamagedList: View {
+    @EnvironmentObject private var model: AppModel
+    /// Kind is what the list holds.
+    var kind: Problem.Kind
+
+    var body: some View {
+        Section {
+            Text("Matboard's list of \(kind.file) is damaged.")
+            Button("Start over") { model.askToStartOver(kind) }
+        }
     }
 }
 

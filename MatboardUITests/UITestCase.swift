@@ -19,6 +19,32 @@ class UITestCase: XCTestCase {
         add(shot)
     }
 
+    /// SnapBoth takes a screenshot in light and in dark.
+    func snapBoth(_ app: XCUIApplication, _ name: String) {
+        for (mode, label) in [(XCUIDevice.Appearance.dark, "dark"), (.light, "light")] {
+            XCUIDevice.shared.appearance = mode
+            var tries = 0
+            while isDark(app) != (mode == .dark), tries < 20 {
+                usleep(500_000)
+                tries += 1
+            }
+            XCTAssertEqual(isDark(app), mode == .dark, "the screen never turned \(label)")
+            snap(app, "\(name)-\(label)")
+        }
+    }
+
+    /// IsDark reports whether the screen as a whole is darker than middle gray.
+    private func isDark(_ app: XCUIApplication) -> Bool {
+        var pixel = [UInt8](repeating: 0, count: 1)
+        guard let image = app.screenshot().image.cgImage,
+              let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else { return false }
+        context.interpolationQuality = .medium
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return pixel[0] < 128
+    }
+
     /// AllowPhotos taps the system question's full-access button, and reports whether it was there
     /// within the given number of seconds.
     @discardableResult

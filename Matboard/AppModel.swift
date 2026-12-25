@@ -61,6 +61,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var keepFailures: [String: KeepFailure] = [:]
     /// Problem is the error to show, until the owner closes its alert.
     @Published var problem: Problem?
+    /// Asking is the damaged list whose alert offers to start over, until the owner closes it.
+    @Published var asking: Problem.Kind?
+    /// Damaged holds the lists that were read but make no sense. Opening Matboard again won't help.
+    @Published private(set) var damaged: Set<Problem.Kind> = []
+    /// Unread holds the lists that could not be read, which may pass.
+    @Published private(set) var unread: Set<Problem.Kind> = []
     /// WidgetsUnread is true while iOS would not say which widgets are on the Home Screen.
     @Published private(set) var widgetsUnread = false
 
@@ -70,6 +76,21 @@ final class AppModel: ObservableObject {
     /// NoMatch is the status of a widget whose settings match no photos.
     static let noMatch = "No photos match this widget's settings"
 
+    /// KeptPhotosName is the set that holds every kept copy after the owner starts over.
+    nonisolated static let keptPhotosName = "Kept photos"
+
+    /// Notice is an alert waiting for its turn, since only one shows at a time.
+    private enum Notice {
+        /// Problem says something went wrong.
+        case problem(Problem)
+        /// Damage offers to start over.
+        case damage(Problem.Kind)
+    }
+
+    /// Notices are the alerts still to show, first one first.
+    private var notices: [Notice] = []
+    /// DraftTaken is true once the draft was looked for.
+    private var draftTaken = false
     /// Store is the shared store.
     let store: Store
     /// Log records failures without photo contents.
@@ -94,21 +115,115 @@ final class AppModel: ObservableObject {
     var granted: Bool { PhotoAccess.allowsReading(status) }
 
     /// Load reads the sets and the presets, each on its own so one damaged file does not hide the
-    /// other, and the draft a trip to Settings left, once. The draft waits while the sets cannot be
-    /// read, since it could not be saved.
+    /// other, then shows what went wrong.
     func load() {
-        do {
-            presets = try store.presets()
-        } catch {
-            problem = .unreadable
+        read([.set, .preset])
+        if !unread.isEmpty { notices.insert(.problem(.unreadable), at: 0) }
+        showNext()
+    }
+
+    /// Retry reads again what could not be read before. Call it when the app comes to the front.
+    func retry() {
+        guard !unread.isEmpty else { return }
+        read([.set, .preset].filter(unread.contains))
+        showNext()
+    }
+
+    /// Read reads each list and notes the ones that are damaged or could not be read.
+    private func read(_ kinds: [Problem.Kind]) {
+        for kind in kinds {
+            do {
+                switch kind {
+                case .set: sets = try store.sets()
+                case .preset: presets = try store.presets()
+                }
+                settle(kind)
+            } catch StoreError.read {
+                unread.insert(kind)
+            } catch {
+                unread.remove(kind)
+                damaged.insert(kind)
+                notices.append(.damage(kind))
+            }
         }
-        do {
-            sets = try store.sets()
-        } catch {
-            problem = .unreadable
+    }
+
+    /// Settle notes that a list is fine again.
+    private func settle(_ kind: Problem.Kind) {
+        if damaged.contains(kind) { damaged.remove(kind) }
+        if unread.contains(kind) { unread.remove(kind) }
+    }
+
+    /// Quiet is true while no alert is on screen.
+    var quiet: Bool { problem == nil && asking == nil }
+
+    /// ShowNext shows the next alert once the last one is gone. After them all it opens the draft a
+    /// trip to Settings left, once. The draft waits while the sets cannot be read, since it could
+    /// not be saved.
+    func showNext() {
+        guard quiet else { return }
+        if !notices.isEmpty {
+            switch notices.removeFirst() {
+            case .problem(let next): problem = next
+            case .damage(let kind): asking = kind
+            }
             return
         }
+        guard !draftTaken, !damaged.contains(.set), !unread.contains(.set) else { return }
+        draftTaken = true
         if let left = store.takeDraft(now: Date()) { draft = left }
+    }
+
+    /// AskToStartOver brings a damaged list's alert back.
+    func askToStartOver(_ kind: Problem.Kind) { asking = kind }
+
+    /// DamageWords are the words of a damaged list's alert.
+    func damageWords(_ kind: Problem.Kind) -> Problem { .damaged(kind, kept: !keptItems().isEmpty) }
+
+    /// StartOver sets a damaged list aside and begins a new one. The new list of sets holds every
+    /// kept copy in one set, so none is left where nobody can see or remove it. A failure changes
+    /// nothing, and its alert waits for the question's to close.
+    func startOver(_ kind: Problem.Kind) {
+        do {
+            if TestSwitches.on(TestSwitches.failSaves) { throw StoreError.full }
+            switch kind {
+            case .set:
+                sets = try replaceDamaged(kind, read: store.sets) {
+                    let kept = keptItems()
+                    return kept.isEmpty
+                        ? [] : [PhotoSet(id: UUID(), name: Self.keptPhotosName, items: kept, keep: true)]
+                }
+            case .preset:
+                presets = try replaceDamaged(kind, read: store.presets) { [] }
+            }
+            settle(kind)
+            refresh()
+        } catch {
+            log.error("start over failed: \(String(describing: error), privacy: .public)")
+            notices.insert(.problem(.notStartedOver), at: 0)
+        }
+    }
+
+    /// ReplaceDamaged returns the list on disk if it can be opened after all, or else puts a new one
+    /// in its place.
+    private func replaceDamaged<T: Encodable>(
+        _ kind: Problem.Kind, read: () throws -> [T], with new: () -> [T]
+    ) throws -> [T] {
+        do {
+            return try read()
+        } catch StoreError.decode {
+            let list = new()
+            try store.startOver(list, kind.file)
+            return list
+        }
+    }
+
+    /// KeptItems lists every kept copy, oldest first and undated ones last. It leaves out copies made
+    /// in an editor that was never saved, and is empty when the copies cannot be listed.
+    private func keptItems() -> [SetItem] {
+        ((try? store.kept()) ?? [:]).values.filter { !$0.provisional }
+            .sorted { ($0.date ?? .distantFuture, $0.assetID) < ($1.date ?? .distantFuture, $1.assetID) }
+            .map { SetItem(assetID: $0.assetID, focus: nil) }
     }
 
     /// SaveDraft puts an unsaved set aside, since iOS closes the app when its photo access changes.
@@ -427,6 +542,7 @@ final class AppModel: ObservableObject {
         if TestSwitches.on(TestSwitches.failSaves) { throw StoreError.full }
         try store.saveSets(changed)
         sets = changed
+        settle(.set)
     }
 
     /// DropCopies deletes the kept copies in ids that no saved set uses, and confirms the rest. Call
@@ -522,6 +638,7 @@ final class AppModel: ObservableObject {
         if TestSwitches.on(TestSwitches.failSaves) { throw StoreError.full }
         try store.savePresets(changed)
         presets = changed
+        settle(.preset)
         refresh()
     }
 }

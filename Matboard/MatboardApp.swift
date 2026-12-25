@@ -28,6 +28,7 @@ struct MatboardApp: App {
         }
         .onChange(of: phase) { _, now in
             if now == .active {
+                model.retry()
                 model.refresh()
             } else if now == .background {
                 Background.schedule()

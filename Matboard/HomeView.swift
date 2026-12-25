@@ -19,10 +19,36 @@ struct HomeView: View {
                 .tabItem { Label("Presets", systemImage: "slider.horizontal.3") }
         }
         .problemAlert($model.problem)
+        .background(DamageAlert())
+        .onChange(of: model.quiet) { _, quiet in
+            guard quiet else { return }
+            Task {
+                // SwiftUI drops an alert that is asked for while another one closes.
+                try? await Task.sleep(for: .milliseconds(600))
+                model.showNext()
+            }
+        }
         .sheet(item: $model.draft) { set in
             SetEditorView(set: set)
                 .environmentObject(model)
         }
+    }
+}
+
+/// DamageAlert asks whether to start over with a damaged list. It draws nothing itself.
+struct DamageAlert: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        let words = model.asking.map(model.damageWords)
+        Color.clear.alert(
+            words?.title ?? "",
+            isPresented: Binding(get: { model.asking != nil }, set: { if !$0 { model.asking = nil } }),
+            presenting: model.asking
+        ) { kind in
+            Button("Start over", role: .destructive) { model.startOver(kind) }
+            Button("Not now", role: .cancel) {}
+        } message: { _ in Text(words?.message ?? "") }
     }
 }
 
@@ -293,6 +319,28 @@ struct WidgetDetailView: View {
     }
 }
 
+/// NewRow is the row that adds to a list. While off it is gray and does nothing.
+struct NewRow: View {
+    /// Title is the row's words.
+    var title: String
+    /// Off is true while something new could not be saved.
+    var off: Bool
+    /// Action opens the editor.
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: "plus").foregroundStyle(off ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.tint))
+            }
+            .foregroundStyle(off ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.tint))
+        }
+        .disabled(off)
+    }
+}
+
 /// SetsTab lists the hand-picked sets.
 struct SetsTab: View {
     @EnvironmentObject private var model: AppModel
@@ -304,7 +352,9 @@ struct SetsTab: View {
     var body: some View {
         NavigationStack {
             List {
-                if model.sets.isEmpty {
+                if model.damaged.contains(.set) {
+                    DamagedList(kind: .set)
+                } else if model.sets.isEmpty, !model.unread.contains(.set) {
                     Text("A set is a hand-picked group of photos. Make one, then choose it as a widget's source.")
                         .foregroundStyle(.secondary)
                 }
@@ -330,10 +380,8 @@ struct SetsTab: View {
                         }
                     }
                 }
-                Button {
+                NewRow(title: "New set", off: model.damaged.contains(.set)) {
                     editing = PhotoSet(id: UUID(), name: "", items: [])
-                } label: {
-                    Label("New set", systemImage: "plus")
                 }
             }
             .navigationTitle("Sets")
@@ -372,7 +420,9 @@ struct PresetsTab: View {
     var body: some View {
         NavigationStack {
             List {
-                if model.presets.isEmpty {
+                if model.damaged.contains(.preset) {
+                    DamagedList(kind: .preset)
+                } else if model.presets.isEmpty, !model.unread.contains(.preset) {
                     Text("A preset saves a look so you can use it on other widgets.")
                         .foregroundStyle(.secondary)
                 }
@@ -383,10 +433,8 @@ struct PresetsTab: View {
                 .onDelete { offsets in
                     offsets.map { model.presets[$0] }.forEach(delete)
                 }
-                Button {
+                NewRow(title: "New preset", off: model.damaged.contains(.preset)) {
                     editing = Preset(id: UUID(), name: "", look: .standard)
-                } label: {
-                    Label("New preset", systemImage: "plus")
                 }
             }
             .navigationTitle("Presets")

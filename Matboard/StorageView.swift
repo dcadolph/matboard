@@ -69,7 +69,7 @@ struct StorageView: View {
                         }
                         .tint(.primary)
                     }
-                    if report.rows.isEmpty {
+                    if report.rows.isEmpty, !model.damaged.contains(.set), !model.unread.contains(.set) {
                         Text("No kept photos. To keep some, open a set and turn on Keep copies in Matboard.")
                             .foregroundStyle(.secondary)
                     }

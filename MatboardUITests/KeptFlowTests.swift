@@ -269,4 +269,8 @@ enum TestSwitch {
     static let missSome = "--miss-some"
     /// MissAll puts photos that do not exist in place of every set's own.
     static let missAll = "--miss-all"
+    /// BreakSets damages the saved list of sets.
+    static let breakSets = "--break-sets"
+    /// BreakPresets damages the saved list of presets.
+    static let breakPresets = "--break-presets"
 }

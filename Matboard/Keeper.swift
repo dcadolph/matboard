@@ -175,9 +175,11 @@ struct Keeper {
     }
 
     /// CleanUp treats an editor that was open when the app ended as canceled: it confirms copies
-    /// saved sets use, then deletes the provisional ones left. Run it once at launch.
+    /// saved sets use, then deletes the provisional ones left. It deletes nothing while the saved
+    /// sets or presets cannot be read. Run it once at launch.
     func cleanUp() {
         do {
+            _ = try store.presets()
             try store.confirmKept()
             try store.dropProvisional()
         } catch {
