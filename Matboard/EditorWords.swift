@@ -49,6 +49,33 @@ struct AccessCard: Equatable {
     }
 }
 
+/// MissingWords is what the app says about photos in a set that it cannot find.
+enum MissingWords {
+    /// NoneFound stands in for the count of a set whose photos are all missing.
+    static let noneFound = "No photos found"
+
+    /// Some says how many photos are missing.
+    static func some(_ count: Int) -> String {
+        count == 1
+            ? "1 photo in this set can't be found in Photos. It may have been deleted."
+            : "\(count) photos in this set can't be found in Photos. They may have been deleted."
+    }
+
+    /// Remove is the button that takes the missing photos out of the set.
+    static func remove(_ count: Int) -> String {
+        count == 1 ? "Remove it from this set" : "Remove them from this set"
+    }
+
+    /// All says that every photo is missing, and what to do about it.
+    static func all(device: String = deviceName) -> String {
+        "Matboard can't find this set's photos in Photos. This can happen on a new \(device), or if the photos were"
+            + " deleted. Pick the photos again to show this set in your widgets."
+    }
+
+    /// Count words how many photos a set has.
+    static func count(_ count: Int) -> String { count == 1 ? "1 photo" : "\(count) photos" }
+}
+
 /// KeepLine is the line under the Keep switch: how copying is going, or what is kept and why the
 /// rest is not.
 enum KeepLine {

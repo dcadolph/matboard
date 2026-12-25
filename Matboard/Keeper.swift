@@ -75,14 +75,30 @@ struct Keeper {
     let store: Store
     /// Load reads a photo, or throws a KeepFailure when it cannot be fetched now.
     let load: (String) async throws -> Original
+    /// Gone returns the photos known to be deleted, which no run tries or counts.
+    let gone: ([String]) -> Set<String>
 
     /// Log records failures without photo contents.
     private static let log = Logger(subsystem: "com.dcadolph.matboard", category: "keep")
 
-    /// Init makes a keeper that reads from the photo library unless load says otherwise.
-    init(store: Store, load: @escaping (String) async throws -> Original = Keeper.original) {
+    /// Init makes a keeper that reads from the photo library.
+    init(store: Store) {
+        self.init(store: store, gone: Keeper.deleted, load: Keeper.original)
+    }
+
+    /// Init makes a keeper that reads photos with load.
+    init(
+        store: Store, gone: @escaping ([String]) -> Set<String> = { _ in [] },
+        load: @escaping (String) async throws -> Original
+    ) {
         self.store = store
+        self.gone = gone
         self.load = load
+    }
+
+    /// Deleted returns the photos the library no longer has. Only full access can tell.
+    static func deleted(_ ids: [String]) -> Set<String> {
+        PhotoAccess.whole ? Set(ids).subtracting(Library.present(ids, keepHidden: true)) : []
     }
 
     /// Keep copies each photo in ids that has no copy yet. Progress gets how many of ids are kept
@@ -94,7 +110,8 @@ struct Keeper {
             let have = try store.kept()
             let places = (try? store.places()) ?? [:]
             var seen = Set<String>()
-            let wanted = ids.filter { seen.insert($0).inserted }
+            let gone = self.gone(ids.filter { have[$0] == nil })
+            let wanted = ids.filter { !gone.contains($0) && seen.insert($0).inserted }
             var kept = wanted.filter { have[$0] != nil }.count
             progress(kept, wanted.count)
             for id in wanted where have[id] == nil {

@@ -171,32 +171,43 @@ final class KeptFlowTests: UITestCase {
         XCTAssertTrue(app.staticTexts["Second"].waitForExistence(timeout: 5))
     }
 
+    /// ShareFirstPhoto starts the app again with no access and shares only the newest photo with it.
+    private func shareFirstPhoto(_ old: XCUIApplication) -> XCUIApplication {
+        old.terminate()
+        old.resetAuthorizationStatus(for: .photos)
+        let app = XCUIApplication()
+        app.launchArguments = ["-seenFirstRun", "YES"]
+        app.launch()
+        app.buttons["Choose photos"].tap()
+        press(springboard, "Limit Access")
+        tapCenter(waitForPickerCells(app)[0])
+        tapCenter(app.buttons["Done"].firstMatch)
+        XCTAssertTrue(app.buttons["Choose photos"].waitForNonExistence(timeout: 10), "no photo access")
+        return app
+    }
+
     /// TestLimitedAccess checks the words for a kept photo Matboard may not see: it could be
     /// deleted or only unshared, so neither is claimed.
     func testLimitedAccess() {
+        executionTimeAllowance = 600
         var app = open(TestSwitch.resetSets)
         startSet(app, "Limits") { Array($0.prefix(2)) }
         flipKeep(app)
         XCTAssertTrue(keptLine(app, "2 photos kept").waitForExistence(timeout: 20))
         app.buttons["Save"].tap()
         XCTAssertTrue(app.staticTexts["Limits"].waitForExistence(timeout: 5))
-        app.terminate()
-        app.resetAuthorizationStatus(for: .photos)
         addTeardownBlock { XCUIApplication().resetAuthorizationStatus(for: .photos) }
-        app = XCUIApplication()
-        app.launchArguments = ["-seenFirstRun", "YES"]
-        app.launch()
-        app.buttons["Choose photos"].tap()
-        press(springboard, "Limit Access")
-        let cells = waitForPickerCells(app)
-        tapCenter(cells[0])
-        tapCenter(app.buttons["Done"].firstMatch)
-        XCTAssertTrue(app.buttons["Choose photos"].waitForNonExistence(timeout: 10), "no photo access")
-        app.tabBars.buttons["Sets"].tap()
-        app.staticTexts["Limits"].tap()
-        XCTAssertTrue(app.staticTexts["Kept copy"].waitForExistence(timeout: 10))
+        // On the simulator, Apple's picker sometimes closes without sharing the photo it showed as chosen.
+        let copies = app.staticTexts.matching(identifier: "Kept copy")
+        for _ in 0..<4 {
+            app = shareFirstPhoto(app)
+            app.tabBars.buttons["Sets"].tap()
+            app.staticTexts["Limits"].tap()
+            XCTAssertTrue(app.staticTexts["Kept copy"].waitForExistence(timeout: 10))
+            if copies.count == 1 { break }
+        }
         snap(app, "limited-access")
-        XCTAssertEqual(app.staticTexts.matching(identifier: "Kept copy").count, 1)
+        XCTAssertEqual(copies.count, 1)
         XCTAssertTrue(keptLine(app, "Matboard can't see this in Photos.").exists)
         XCTAssertFalse(app.staticTexts["Only in Matboard"].exists)
     }
@@ -254,4 +265,8 @@ enum TestSwitch {
     static let askEarly = "--ask-early"
     /// FailSaves makes every save of a set or preset fail as on a full disk.
     static let failSaves = "--fail-saves"
+    /// MissSome adds two photos that do not exist to every set.
+    static let missSome = "--miss-some"
+    /// MissAll puts photos that do not exist in place of every set's own.
+    static let missAll = "--miss-all"
 }

@@ -124,6 +124,25 @@ final class KeeperTests: XCTestCase {
         XCTAssertEqual(try store.kept().mapValues(\.provisional), ["a": false, "b": false])
     }
 
+    /// TestDeleted checks photos known to be deleted are never read, counted, or called failures,
+    /// unless they were copied before.
+    func testDeleted() async throws {
+        let store = makeStore()
+        let loads = Loads()
+        let read = try makeKeeper(store, loads).load
+        let keeper = Keeper(store: store, gone: { Set($0.filter { $0.hasPrefix("gone") }) }, load: read)
+        _ = await (try makeKeeper(store, loads)).keep(["gone-kept"])
+        var seen: [[Int]] = []
+        let outcome = await keeper.keep(["a", "gone-1", "gone-kept", "b"]) { seen.append([$0, $1]) }
+        XCTAssertEqual(outcome, Keeper.Outcome(made: ["a", "b"]))
+        XCTAssertEqual(seen, [[1, 3], [2, 3], [3, 3]])
+        try store.saveSets([set(["a", "gone-1", "gone-2"])])
+        let again = await keeper.keepMissing()
+        XCTAssertEqual(again, Keeper.Outcome())
+        let counts = await loads.counts
+        XCTAssertEqual(counts, ["gone-kept": 1, "a": 1, "b": 1])
+    }
+
     /// TestLimit checks a limited run tries only that many photos.
     func testLimit() async throws {
         let store = makeStore()
@@ -238,7 +257,10 @@ final class KeeperTests: XCTestCase {
         let store = makeStore()
         let chosen = (0..<min(3, assets.count)).map { assets.object(at: $0) }
         let outcome = await Keeper(store: store).keep(chosen.map(\.localIdentifier) + ["gone"])
-        XCTAssertEqual(outcome, Keeper.Outcome(made: Set(chosen.map(\.localIdentifier)), failed: ["gone": PhotoAccess.whole ? .other : .noAccess]))
+        // Full access can tell that a photo is deleted, so it is left out instead of failing.
+        XCTAssertEqual(outcome, Keeper.Outcome(
+            made: Set(chosen.map(\.localIdentifier)), failed: PhotoAccess.whole ? [:] : ["gone": .noAccess]
+        ))
         for asset in chosen {
             let photo = try XCTUnwrap(try store.kept()[asset.localIdentifier])
             let want = Keeper.size(width: asset.pixelWidth, height: asset.pixelHeight)

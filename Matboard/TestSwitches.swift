@@ -20,6 +20,10 @@ enum TestSwitches {
 
     /// FailSaves makes every save of a set or preset fail as on a full disk.
     static let failSaves = "--fail-saves"
+    /// MissSome adds two photos that do not exist to every set.
+    static let missSome = "--miss-some"
+    /// MissAll puts photos that do not exist in place of every set's own.
+    static let missAll = "--miss-all"
 
     /// On reports whether the app was launched with a switch.
     static func on(_ name: String) -> Bool {
@@ -38,12 +42,23 @@ enum TestSwitches {
             store.dropDraft()
             try? store.removeKept(Set(((try? store.kept()) ?? [:]).keys))
         }
+        if on(missSome) || on(missAll) { losePhotos(store, all: on(missAll)) }
         if on(addPhoto) {
             Task { await savePhoto(CGSize(width: 4032, height: 3024)) }
         }
         if on(addLargePhoto) {
             Task { await savePhoto(CGSize(width: 8064, height: 6048)) }
         }
+    }
+
+    /// LosePhotos adds two photos that do not exist to every set, in place of all others or in front.
+    private static func losePhotos(_ store: Store, all: Bool) {
+        guard var sets = try? store.sets() else { return }
+        for index in sets.indices {
+            let gone = (1...2).map { SetItem(assetID: "gone-\($0)", focus: nil) }
+            sets[index].items = gone + (all ? [] : sets[index].items)
+        }
+        try? store.saveSets(sets)
     }
 
     /// SavePhoto saves the test photo once photo access is granted.

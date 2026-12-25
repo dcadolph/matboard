@@ -23,6 +23,15 @@ enum SetMerge {
         return (kept + added, removed)
     }
 
+    /// Restore puts removed photos back in their old places. Order is the set before they went.
+    static func restore(_ removed: [SetItem], to items: [SetItem], order: [String]) -> [SetItem] {
+        let present = Set(items.map(\.assetID))
+        let all = items + removed.filter { !present.contains($0.assetID) }
+        let known = Set(order)
+        let old = Dictionary(all.map { ($0.assetID, $0) }) { first, _ in first }
+        return order.compactMap { old[$0] } + all.filter { !known.contains($0.assetID) }
+    }
+
     /// Unseen counts the photos in ids that the library will not hand to Matboard.
     static func unseen(_ ids: [String]) -> Int {
         guard !ids.isEmpty else { return 0 }
@@ -55,8 +64,10 @@ struct SetEditorView: View {
     @State private var picking = false
     /// Selection is the picker's selection, opened with the set's photos already chosen.
     @State private var selection: [PhotosPickerItem] = []
-    /// Removed holds the photos the last pick took out, for Undo.
+    /// Removed holds the photos the last change took out, for Undo.
     @State private var removed: [SetItem] = []
+    /// Order is the set's photos before Removed went, so Undo restores their places.
+    @State private var order: [String] = []
     /// BannerTask hides the Undo banner after a few seconds.
     @State private var bannerTask: Task<Void, Never>?
     /// Unseen counts set photos Matboard cannot read with limited access.
@@ -65,15 +76,8 @@ struct SetEditorView: View {
     @State private var focusing: SetItem?
     /// Keeping copies photos while the editor is open.
     @StateObject private var keeping = KeepSession()
-    /// Copied holds the photos that have a kept copy.
-    @State private var copied: Set<String> = []
-    /// OnlyHere holds photos with a kept copy that the library does not have.
-    @State private var onlyHere: Set<String> = []
-    /// Missing holds photos without a kept copy that the library does not have or keeps hidden. The
-    /// picker cannot show them, so a pick never removes them.
-    @State private var missing: Set<String> = []
-    /// Whole is true when Matboard sees the whole library, so OnlyHere photos are known deleted.
-    @State private var whole = true
+    /// Photos says where Matboard finds each of the set's photos.
+    @State private var photos = SetPhotos()
     /// KeptBytes is the size of this set's kept copies.
     @State private var keptBytes = 0
     /// Warning is the question to answer before Save deletes kept copies.
@@ -90,232 +94,298 @@ struct SetEditorView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let card = AccessCard(model.status) {
-                    accessSection(card)
+            form
+                .onChange(of: keeping.progress == nil) { measure() }
+                .onChange(of: set.items) { measure() }
+                .onChange(of: model.status) {
+                    measure()
+                    copyIfKept()
                 }
-                Section("Name") {
-                    TextField("Family, Trips, Favorites", text: $set.name)
+                .onChange(of: model.usedBytes) { measure() }
+                .onChange(of: model.libraryChanges) { measure() }
+                .onChange(of: phase) { _, now in
+                    if now == .background { away = true }
+                    // The editor outlived the trip to Settings, so the draft is not needed.
+                    if now == .active, away {
+                        away = false
+                        model.store.dropDraft()
+                    }
                 }
-                if unseen > 0 {
-                    Section {
-                        Text(unseen == 1
-                            ? "1 photo in this set isn't shared with Matboard."
-                            : "\(unseen) photos in this set aren't shared with Matboard.")
-                        Button("Add photos") {
-                            presentLimitedLibraryPicker {
-                                measure()
-                                copyIfKept()
-                            }
+                .photosPicker(
+                    isPresented: $picking, selection: $selection, maxSelectionCount: nil,
+                    selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current,
+                    photoLibrary: .shared()
+                )
+                .onChange(of: selection) { _, picked in
+                    applyPick(picked.compactMap(\.itemIdentifier))
+                }
+                .overlay(alignment: .bottom) {
+                    if !removed.isEmpty {
+                        HStack {
+                            Text(removed.count == 1 ? "Removed 1 photo" : "Removed \(removed.count) photos")
+                            Spacer()
+                            Button("Undo") { undoRemove() }
+                                .fontWeight(.semibold)
+                        }
+                        .padding()
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .padding()
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .onAppear {
+                    measure()
+                    if changed { copyIfKept() }
+                }
+                .sheet(item: Binding(
+                    get: { focusing.map { FocusTarget(item: $0) } },
+                    set: { focusing = $0?.item }
+                )) { target in
+                    FocusEditor(item: target.item) { focus in
+                        if let index = set.items.firstIndex(where: { $0.assetID == target.item.assetID }) {
+                            set.items[index].focus = focus
                         }
                     }
                 }
-                if !onlyHereItems.isEmpty {
-                    Section {
-                        ForEach(onlyHereItems, id: \.assetID) { item in
-                            HStack {
-                                Thumbnail(assetID: item.assetID, side: 56)
-                                    .onTapGesture { focusing = item }
-                                Text(whole ? "Only in Matboard" : "Kept copy")
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                Button("Remove", role: .destructive) {
-                                    set.items.removeAll { $0.assetID == item.assetID }
-                                }
-                                .buttonStyle(.borderless)
-                            }
-                        }
-                    } header: {
-                        if !whole, model.granted {
-                            Text(onlyHereItems.count == 1
-                                ? "Matboard can't see this in Photos. It may be deleted, or not shared with Matboard."
-                                : "Matboard can't see these in Photos. They may be deleted, or not shared with Matboard.")
-                                .font(.footnote)
-                                .textCase(nil)
-                        }
-                    }
-                }
-                Section {
-                    if !gridItems.isEmpty, !model.granted {
-                        Text(AccessCard.picked(gridItems.count))
-                    } else if !gridItems.isEmpty {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 4)], spacing: 4) {
-                            ForEach(gridItems, id: \.assetID) { item in
-                                Thumbnail(assetID: item.assetID, side: 80)
-                                    .overlay(alignment: .topTrailing) {
-                                        if item.focus != nil {
-                                            Image(systemName: "scope")
-                                                .font(.caption2)
-                                                .padding(3)
-                                                .background(.ultraThinMaterial, in: Circle())
-                                                .padding(3)
-                                        }
-                                    }
-                                    .overlay(alignment: .bottomTrailing) {
-                                        if showsCloud(item.assetID) {
-                                            Image(systemName: "icloud")
-                                                .font(.caption2)
-                                                .padding(3)
-                                                .background(.ultraThinMaterial, in: Circle())
-                                                .padding(3)
-                                                .accessibilityLabel("Not kept yet")
-                                        }
-                                    }
-                                    .onTapGesture { focusing = item }
-                                    .contextMenu {
-                                        Button("Set focus point") { focusing = item }
-                                        Button("Remove", role: .destructive) {
-                                            set.items.removeAll { $0.assetID == item.assetID }
-                                        }
-                                    }
-                            }
-                        }
-                    }
-                    Button {
-                        selection = pickable.map { PhotosPickerItem(itemIdentifier: $0.assetID) }
-                        picking = true
-                    } label: {
-                        Label("Add photos", systemImage: "plus")
-                    }
-                } header: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(set.items.count == 1 ? "1 photo" : "\(set.items.count) photos")
-                        Text("To show a whole album that keeps up with changes, choose Album as the widget's source.")
-                            .font(.footnote)
-                            .textCase(nil)
-                            .foregroundStyle(.secondary)
-                    }
-                } footer: {
-                    if model.granted {
-                        Text("Tap a photo to choose the point its crop keeps in view. Touch and hold to remove it.")
-                    }
-                }
-                Section {
-                    Toggle(isOn: Binding(get: { set.isKept }, set: setKeep)) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Keep copies in Matboard")
-                            Text(keepBlocked
-                                ? "Needs photo access."
-                                : "These stay in Matboard even if you delete them from Photos.")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .disabled(keepBlocked)
-                    if set.isKept, !set.items.isEmpty {
-                        Text(keepText)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .navigationTitle(set.name.isEmpty ? "New set" : set.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: discard)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save", action: askThenSave)
-                        .disabled(set.items.isEmpty)
-                }
-            }
-            .background(SwipeGuard(active: changed) { discarding = true })
-            .problemAlert($failed)
-            .alert("Discard changes?", isPresented: $discarding) {
-                Button("Discard", role: .destructive, action: discard)
-                Button("Keep Editing", role: .cancel) {}
-            }
-            .alert(
-                warning?.title ?? "", isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } }),
-                presenting: warning
-            ) { _ in
-                Button("Remove", role: .destructive, action: save)
-                Button("Cancel", role: .cancel) { copyIfKept() }
-            } message: { Text($0.message) }
-            .alert(
-                "Kept photos use \(byteText(model.store.keptBytes())) on this iPhone.",
-                isPresented: Binding(get: { large != nil }, set: { if !$0 { large = nil } }), presenting: large
-            ) { added in
-                Button("Continue") { copyIfKept() }
-                Button("Cancel", role: .cancel) {
-                    if added.isEmpty {
-                        set.keep = false
-                    } else {
-                        set.items.removeAll { added.contains($0.assetID) }
-                        copyIfKept()
-                    }
-                }
-            }
-            .onChange(of: keeping.progress == nil) { measure() }
-            .onChange(of: set.items) { measure() }
-            .onChange(of: model.status) {
-                measure()
-                copyIfKept()
-            }
-            .onChange(of: model.usedBytes) { measure() }
-            .onChange(of: phase) { _, now in
-                if now == .background { away = true }
-                // The editor outlived the trip to Settings, so the draft is not needed.
-                if now == .active, away {
-                    away = false
-                    model.store.dropDraft()
-                }
-            }
-            .photosPicker(
-                isPresented: $picking, selection: $selection, maxSelectionCount: nil,
-                selectionBehavior: .ordered, matching: .images, preferredItemEncoding: .current,
-                photoLibrary: .shared()
-            )
-            .onChange(of: selection) { _, picked in
-                applyPick(picked.compactMap(\.itemIdentifier))
-            }
-            .overlay(alignment: .bottom) {
-                if !removed.isEmpty {
-                    HStack {
-                        Text(removed.count == 1 ? "Removed 1 photo" : "Removed \(removed.count) photos")
-                        Spacer()
-                        Button("Undo") { undoRemove() }
-                            .fontWeight(.semibold)
-                    }
-                    .padding()
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .padding()
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .onAppear {
-                measure()
-                if changed { copyIfKept() }
-            }
-            .sheet(item: Binding(
-                get: { focusing.map { FocusTarget(item: $0) } },
-                set: { focusing = $0?.item }
-            )) { target in
-                FocusEditor(item: target.item) { focus in
-                    if let index = set.items.firstIndex(where: { $0.assetID == target.item.assetID }) {
-                        set.items[index].focus = focus
-                    }
-                }
-            }
         }
     }
 }
 
 extension SetEditorView {
+    /// Form is the editor's sections, its buttons, and the questions it asks.
+    private var form: some View {
+        Form {
+            if let card = AccessCard(model.status) {
+                accessSection(card)
+            }
+            Section("Name") {
+                TextField("Family, Trips, Favorites", text: $set.name)
+            }
+            unsharedSection
+            missingSection
+            onlyHereSection
+            photosSection
+            keepSection
+        }
+        .navigationTitle(set.name.isEmpty ? "New set" : set.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel", action: discard)
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save", action: askThenSave)
+                    .disabled(set.items.isEmpty)
+            }
+        }
+        .background(SwipeGuard(active: changed) { discarding = true })
+        .problemAlert($failed)
+        .alert("Discard changes?", isPresented: $discarding) {
+            Button("Discard", role: .destructive, action: discard)
+            Button("Keep Editing", role: .cancel) {}
+        }
+        .alert(
+            warning?.title ?? "", isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } }),
+            presenting: warning
+        ) { _ in
+            Button("Remove", role: .destructive, action: save)
+            Button("Cancel", role: .cancel) { copyIfKept() }
+        } message: { Text($0.message) }
+        .alert(
+            "Kept photos use \(byteText(model.store.keptBytes())) on this iPhone.",
+            isPresented: Binding(get: { large != nil }, set: { if !$0 { large = nil } }), presenting: large
+        ) { added in
+            Button("Continue") { copyIfKept() }
+            Button("Cancel", role: .cancel) {
+                if added.isEmpty {
+                    set.keep = false
+                } else {
+                    set.items.removeAll { added.contains($0.assetID) }
+                    copyIfKept()
+                }
+            }
+        }
+    }
+
+    /// UnsharedSection says how many photos limited access leaves out.
+    @ViewBuilder
+    private var unsharedSection: some View {
+        if unseen > 0 {
+            Section {
+                Text(unseen == 1
+                    ? "1 photo in this set isn't shared with Matboard."
+                    : "\(unseen) photos in this set aren't shared with Matboard.")
+                Button("Add photos") {
+                    presentLimitedLibraryPicker {
+                        measure()
+                        copyIfKept()
+                    }
+                }
+            }
+        }
+    }
+
+    /// MissingSection says which photos cannot be found, and what to do about it.
+    @ViewBuilder
+    private var missingSection: some View {
+        if photos.lostAll(set.items) {
+            Section {
+                Text(MissingWords.all())
+                Button("Pick photos", action: pick)
+            }
+        } else if !missingItems.isEmpty {
+            Section {
+                Text(MissingWords.some(missingItems.count))
+                Button(MissingWords.remove(missingItems.count), action: removeMissing)
+            }
+        }
+    }
+
+    /// OnlyHereSection lists the photos that only Matboard still has.
+    @ViewBuilder
+    private var onlyHereSection: some View {
+        if !onlyHereItems.isEmpty {
+            Section {
+                ForEach(onlyHereItems, id: \.assetID) { item in
+                    HStack {
+                        Thumbnail(assetID: item.assetID, side: 56)
+                            .onTapGesture { focusing = item }
+                        Text(photos.whole ? "Only in Matboard" : "Kept copy")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Remove", role: .destructive) {
+                            set.items.removeAll { $0.assetID == item.assetID }
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+            } header: {
+                if !photos.whole, model.granted {
+                    Text(onlyHereItems.count == 1
+                        ? "Matboard can't see this in Photos. It may be deleted, or not shared with Matboard."
+                        : "Matboard can't see these in Photos. They may be deleted, or not shared with Matboard.")
+                        .font(.footnote)
+                        .textCase(nil)
+                }
+            }
+        }
+    }
+
+    /// PhotosSection is the grid of photos, with the button that adds more.
+    @ViewBuilder
+    private var photosSection: some View {
+        Section {
+            if !gridItems.isEmpty, !model.granted {
+                Text(AccessCard.picked(gridItems.count))
+            } else if !gridItems.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 4)], spacing: 4) {
+                    ForEach(gridItems, id: \.assetID) { item in
+                        Thumbnail(assetID: item.assetID, side: 80)
+                            .overlay(alignment: .topTrailing) {
+                                if item.focus != nil {
+                                    Image(systemName: "scope")
+                                        .font(.caption2)
+                                        .padding(3)
+                                        .background(.ultraThinMaterial, in: Circle())
+                                        .padding(3)
+                                }
+                            }
+                            .overlay(alignment: .bottomTrailing) {
+                                if showsCloud(item.assetID) {
+                                    Image(systemName: "icloud")
+                                        .font(.caption2)
+                                        .padding(3)
+                                        .background(.ultraThinMaterial, in: Circle())
+                                        .padding(3)
+                                        .accessibilityLabel("Not kept yet")
+                                }
+                            }
+                            .onTapGesture { focusing = item }
+                            .contextMenu {
+                                Button("Set focus point") { focusing = item }
+                                Button("Remove", role: .destructive) {
+                                    set.items.removeAll { $0.assetID == item.assetID }
+                                }
+                            }
+                    }
+                }
+            }
+            if !photos.lostAll(set.items) {
+                Button(action: pick) { Label("Add photos", systemImage: "plus") }
+            }
+        } header: {
+            VStack(alignment: .leading, spacing: 4) {
+                if !photos.lostAll(set.items) {
+                    Text(MissingWords.count(photos.counted(set.items).count))
+                }
+                Text("To show a whole album that keeps up with changes, choose Album as the widget's source.")
+                    .font(.footnote)
+                    .textCase(nil)
+                    .foregroundStyle(.secondary)
+            }
+        } footer: {
+            if model.granted, !photos.lostAll(set.items) {
+                Text("Tap a photo to choose the point its crop keeps in view. Touch and hold to remove it.")
+            }
+        }
+    }
+
+    /// KeepSection is the Keep switch and the line that says how copying goes.
+    @ViewBuilder
+    private var keepSection: some View {
+        Section {
+            Toggle(isOn: Binding(get: { set.isKept }, set: setKeep)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Keep copies in Matboard")
+                    Text(keepBlocked
+                        ? "Needs photo access."
+                        : "These stay in Matboard even if you delete them from Photos.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(keepBlocked)
+            if set.isKept, !photos.counted(set.items).isEmpty {
+                Text(keepText)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     /// ApplyPick updates the set from the picker, offering Undo when photos were taken out.
     private func applyPick(_ chosen: [String]) {
         let before = Set(set.items.map(\.assetID))
         guard chosen != pickable.map(\.assetID) else { return }
-        let result = SetMerge.apply(set.items, chosen: chosen, unlisted: onlyHere.union(missing))
+        let result = SetMerge.apply(set.items, chosen: chosen, unlisted: unlisted)
+        let old = set.items.map(\.assetID)
         set.items = result.items
         let added = Set(result.items.map(\.assetID)).subtracting(before)
         if set.isKept, model.granted, !added.isEmpty {
             if tooLarge { large = added } else { copyIfKept() }
         }
-        guard !result.removed.isEmpty else { return }
-        withAnimation { removed = result.removed }
+        offerUndo(result.removed, order: old)
+    }
+
+    /// Pick opens Apple's picker with the photos it can show already chosen.
+    private func pick() {
+        selection = pickable.map { PhotosPickerItem(itemIdentifier: $0.assetID) }
+        picking = true
+    }
+
+    /// RemoveMissing takes the photos Matboard cannot find out of the set, offering Undo.
+    private func removeMissing() {
+        let gone = missingItems, old = set.items.map(\.assetID)
+        set.items = photos.counted(set.items)
+        offerUndo(gone, order: old)
+    }
+
+    /// OfferUndo shows the Undo banner for a few seconds. Order is the set before the photos went.
+    private func offerUndo(_ gone: [SetItem], order old: [String]) {
+        guard !gone.isEmpty else { return }
+        order = old
+        withAnimation { removed = gone }
         bannerTask?.cancel()
         bannerTask = Task {
             try? await Task.sleep(for: .seconds(6))
@@ -327,19 +397,24 @@ extension SetEditorView {
     /// UndoRemove puts the last removed photos back with their focus points.
     private func undoRemove() {
         bannerTask?.cancel()
-        let present = Set(set.items.map(\.assetID))
-        set.items += removed.filter { !present.contains($0.assetID) }
+        set.items = SetMerge.restore(removed, to: set.items, order: order)
         withAnimation { removed = [] }
     }
 
     /// Pickable are the set's photos that the picker can show.
-    private var pickable: [SetItem] { return gridItems.filter { !missing.contains($0.assetID) } }
+    private var pickable: [SetItem] { return set.items.filter { !unlisted.contains($0.assetID) } }
 
-    /// GridItems are the set's photos apart from those only Matboard still has.
-    private var gridItems: [SetItem] { return set.items.filter { !onlyHere.contains($0.assetID) } }
+    /// Unlisted are the photos the picker cannot show, so a pick never removes them.
+    private var unlisted: Set<String> { photos.onlyHere.union(photos.missing).union(photos.hidden) }
+
+    /// GridItems are the set's photos apart from the missing ones and those only Matboard still has.
+    private var gridItems: [SetItem] { photos.counted(set.items).filter { !photos.onlyHere.contains($0.assetID) } }
 
     /// OnlyHereItems are the set's photos that only Matboard still has.
-    private var onlyHereItems: [SetItem] { return set.items.filter { onlyHere.contains($0.assetID) } }
+    private var onlyHereItems: [SetItem] { return set.items.filter { photos.onlyHere.contains($0.assetID) } }
+
+    /// MissingItems are the set's photos that Matboard cannot find anywhere.
+    private var missingItems: [SetItem] { return set.items.filter { photos.missing.contains($0.assetID) } }
 
     /// TooLarge reports whether kept copies already take enough space to ask before adding more.
     private var tooLarge: Bool { model.store.keptBytes() > KeepSession.askAbove }
@@ -376,7 +451,7 @@ extension SetEditorView {
 
     /// ShowsCloud reports whether a photo has no copy because iCloud could not be reached.
     private func showsCloud(_ id: String) -> Bool {
-        set.isKept && model.granted && keeping.progress == nil && !copied.contains(id) && failure(id) == .iCloud
+        set.isKept && model.granted && keeping.progress == nil && !photos.copied.contains(id) && failure(id) == .iCloud
     }
 
     /// Failure is why a photo has no copy, when known.
@@ -384,26 +459,21 @@ extension SetEditorView {
 
     /// KeepText says how copying is going, or what is kept and why the rest is not.
     private var keepText: String {
-        let ids = Set(set.items.map(\.assetID))
-        let missing = ids.subtracting(copied)
-        let reason = model.granted && unseen == 0 ? missing.compactMap(failure).min() : .noAccess
+        let ids = Set(photos.counted(set.items).map(\.assetID))
+        let rest = ids.subtracting(photos.copied)
+        let reason = model.granted && unseen == 0 ? rest.compactMap(failure).min() : .noAccess
         return KeepLine.text(
-            kept: ids.count - missing.count, total: ids.count, bytes: keptBytes, progress: keeping.progress,
+            kept: ids.count - rest.count, total: ids.count, bytes: keptBytes, progress: keeping.progress,
             failure: reason
         )
     }
 
-    /// Measure reads again which photos have copies, which the library lacks, and their size.
+    /// Measure reads again where the photos are, and the size of their copies.
     private func measure() {
         let ids = Set(set.items.map(\.assetID))
-        copied = model.copied()
-        whole = PhotoAccess.whole
-        let mine = ids.intersection(copied)
-        onlyHere = mine.subtracting(model.inLibrary(mine))
-        let rest = ids.subtracting(copied)
-        missing = whole ? rest.subtracting(Library.present(Array(rest))) : []
+        photos = model.photos(set)
         keptBytes = set.isKept ? model.store.keptBytes(ids) : 0
-        unseen = model.status == .limited ? SetMerge.unseen(Array(ids.subtracting(copied))) : 0
+        unseen = model.status == .limited ? SetMerge.unseen(Array(ids.subtracting(photos.copied))) : 0
     }
 
     /// SetKeep turns Keep on or off in the editor, asking for access first when that never happened.

@@ -64,6 +64,9 @@ final class AppModel: ObservableObject {
     /// WidgetsUnread is true while iOS would not say which widgets are on the Home Screen.
     @Published private(set) var widgetsUnread = false
 
+    /// LibraryChanges counts changes to the photo library, so an open editor looks again.
+    @Published private(set) var libraryChanges = 0
+
     /// NoMatch is the status of a widget whose settings match no photos.
     static let noMatch = "No photos match this widget's settings"
 
@@ -437,6 +440,25 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Photos sorts a set's photos by where Matboard finds them.
+    func photos(_ set: PhotoSet) -> SetPhotos {
+        let ids = Set(set.items.map(\.assetID))
+        return SetPhotos(
+            ids, copies: (try? store.kept()).map { Set($0.keys) }, found: Library.found(Array(ids)),
+            whole: PhotoAccess.whole
+        )
+    }
+
+    /// CountText says how many photos a set has. With full access it matches the editor.
+    func countText(_ set: PhotoSet) -> String {
+        guard PhotoAccess.whole else {
+            let count = readableCount(set)
+            return count == 0 && !granted ? "Needs photo access" : MissingWords.count(count)
+        }
+        let photos = photos(set)
+        return photos.lostAll(set.items) ? MissingWords.noneFound : MissingWords.count(photos.counted(set.items).count)
+    }
+
     /// ReadableCount counts the photos in a set that a widget can show, leaving out photos not
     /// shared with Matboard, deleted, or hidden.
     func readableCount(_ set: PhotoSet) -> Int {
@@ -448,7 +470,7 @@ final class AppModel: ObservableObject {
     /// the owner picked: a library that is briefly empty, or a new device that gave its photos new
     /// identifiers, looks the same as a deletion. Counts and widgets leave out what cannot be found.
     private func libraryChanged() {
-        objectWillChange.send()
+        libraryChanges += 1
         var purged = 0
         for key in store.manifests().keys {
             purged += Library.purgeGone(key, store: store)

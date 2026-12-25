@@ -99,14 +99,17 @@ enum Library {
     /// Present returns the identifiers among ids that the library still holds. A hidden photo
     /// counts as present only when keepHidden is true.
     static func present(_ ids: [String], keepHidden: Bool = false) -> Set<String> {
-        guard !ids.isEmpty else { return [] }
+        Set(found(ids).filter { keepHidden || !$0.value }.keys)
+    }
+
+    /// Found returns the photos among ids that the library holds, and whether each is hidden.
+    static func found(_ ids: [String]) -> [String: Bool] {
+        guard !ids.isEmpty else { return [:] }
         let options = PHFetchOptions()
         options.includeHiddenAssets = true
-        var found = Set<String>()
+        var found: [String: Bool] = [:]
         PhotoAccess.assets(ids: ids, options).enumerateObjects { asset, _, _ in
-            if keepHidden || !asset.isHidden {
-                found.insert(asset.localIdentifier)
-            }
+            found[asset.localIdentifier] = asset.isHidden
         }
         return found
     }
