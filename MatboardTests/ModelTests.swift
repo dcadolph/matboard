@@ -118,4 +118,47 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(try store.sets(), sets)
         XCTAssertEqual(model.readableCount(sets[0]), 0)
     }
+
+    /// TestUnreadableFile checks that a file that cannot be read is reported, does not hide the other
+    /// one, is never written over, and leaves the draft for later.
+    func testUnreadableFile() throws {
+        let damaged = Data("not json".utf8)
+        for name in ["sets", "presets"] {
+            let store = try makeStore()
+            let saved = set("Saved", ["a"]), look = preset("Look"), draft = set("Draft", ["d"])
+            try store.saveSets([saved])
+            try store.savePresets([look])
+            try store.saveDraft(SetDraft(date: Date(), set: draft))
+            let file = store.root.appendingPathComponent("config/\(name).json")
+            let good = try Data(contentsOf: file)
+            try damaged.write(to: file)
+            let model = AppModel(store: store)
+            model.load()
+            XCTAssertNotNil(model.problem, name)
+            XCTAssertEqual(model.sets, name == "sets" ? [] : [saved], name)
+            XCTAssertEqual(model.presets, name == "sets" ? [look] : [], name)
+            XCTAssertEqual(model.draft, name == "sets" ? nil : draft, name)
+
+            let newSet = set("New", ["b"]), newLook = preset("New")
+            if name == "sets" {
+                XCTAssertThrowsError(try model.saveSet(newSet))
+                XCTAssertThrowsError(try model.deleteSet(saved))
+            } else {
+                XCTAssertThrowsError(try model.savePreset(newLook))
+                XCTAssertThrowsError(try model.deletePreset(look))
+            }
+            XCTAssertEqual(try Data(contentsOf: file), damaged, name)
+
+            // The file can be read again, and a save keeps what was in it.
+            try good.write(to: file)
+            if name == "sets" {
+                try model.saveSet(newSet)
+                XCTAssertEqual(try store.sets(), [saved, newSet])
+                XCTAssertEqual(store.takeDraft(now: Date()), draft)
+            } else {
+                try model.savePreset(newLook)
+                XCTAssertEqual(try store.presets(), [look, newLook])
+            }
+        }
+    }
 }

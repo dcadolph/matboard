@@ -90,13 +90,20 @@ final class AppModel: ObservableObject {
     /// Granted reports whether the app can read any photos.
     var granted: Bool { PhotoAccess.allowsReading(status) }
 
-    /// Load reads sets and presets from the store, and the draft a trip to Settings left, once.
+    /// Load reads the sets and the presets, each on its own so one damaged file does not hide the
+    /// other, and the draft a trip to Settings left, once. The draft waits while the sets cannot be
+    /// read, since it could not be saved.
     func load() {
         do {
-            sets = try store.sets()
             presets = try store.presets()
         } catch {
             problem = .unreadable
+        }
+        do {
+            sets = try store.sets()
+        } catch {
+            problem = .unreadable
+            return
         }
         if let left = store.takeDraft(now: Date()) { draft = left }
     }
