@@ -69,6 +69,9 @@ struct SetEditorView: View {
     @State private var copied: Set<String> = []
     /// OnlyHere holds photos with a kept copy that the library does not have.
     @State private var onlyHere: Set<String> = []
+    /// Missing holds photos without a kept copy that the library does not have or keeps hidden. The
+    /// picker cannot show them, so a pick never removes them.
+    @State private var missing: Set<String> = []
     /// Whole is true when Matboard sees the whole library, so OnlyHere photos are known deleted.
     @State private var whole = true
     /// KeptBytes is the size of this set's kept copies.
@@ -168,7 +171,7 @@ struct SetEditorView: View {
                         }
                     }
                     Button {
-                        selection = gridItems.map { PhotosPickerItem(itemIdentifier: $0.assetID) }
+                        selection = pickable.map { PhotosPickerItem(itemIdentifier: $0.assetID) }
                         picking = true
                     } label: {
                         Label("Add photos", systemImage: "plus")
@@ -301,8 +304,8 @@ extension SetEditorView {
     /// ApplyPick updates the set from the picker, offering Undo when photos were taken out.
     private func applyPick(_ chosen: [String]) {
         let before = Set(set.items.map(\.assetID))
-        guard chosen != gridItems.map(\.assetID) else { return }
-        let result = SetMerge.apply(set.items, chosen: chosen, unlisted: onlyHere)
+        guard chosen != pickable.map(\.assetID) else { return }
+        let result = SetMerge.apply(set.items, chosen: chosen, unlisted: onlyHere.union(missing))
         set.items = result.items
         let added = Set(result.items.map(\.assetID)).subtracting(before)
         if set.isKept, model.granted, !added.isEmpty {
@@ -326,7 +329,10 @@ extension SetEditorView {
         withAnimation { removed = [] }
     }
 
-    /// GridItems are the set's photos that the picker can show.
+    /// Pickable are the set's photos that the picker can show.
+    private var pickable: [SetItem] { return gridItems.filter { !missing.contains($0.assetID) } }
+
+    /// GridItems are the set's photos apart from those only Matboard still has.
     private var gridItems: [SetItem] { return set.items.filter { !onlyHere.contains($0.assetID) } }
 
     /// OnlyHereItems are the set's photos that only Matboard still has.
@@ -391,6 +397,8 @@ extension SetEditorView {
         whole = PhotoAccess.whole
         let mine = ids.intersection(copied)
         onlyHere = mine.subtracting(model.inLibrary(mine))
+        let rest = ids.subtracting(copied)
+        missing = whole ? rest.subtracting(Library.present(Array(rest))) : []
         keptBytes = set.isKept ? model.store.keptBytes(ids) : 0
         unseen = model.status == .limited ? SetMerge.unseen(Array(ids.subtracting(copied))) : 0
     }

@@ -66,7 +66,7 @@ final class AppModel: ObservableObject {
     static let noMatch = "No photos match this widget's settings"
 
     /// Store is the shared store.
-    let store = Store.shared
+    let store: Store
     /// Log records failures without photo contents.
     private let log = Logger(subsystem: "com.dcadolph.matboard", category: "app")
     /// Running is the preparation task, so only one runs at a time.
@@ -79,6 +79,11 @@ final class AppModel: ObservableObject {
     private var keeping: Task<Void, Never>?
     /// Watcher passes photo library changes in while the app runs.
     private var watcher: LibraryWatcher?
+
+    /// Init makes a model on the shared store unless another is given.
+    init(store: Store = .shared) {
+        self.store = store
+    }
 
     /// Granted reports whether the app can read any photos.
     var granted: Bool { PhotoAccess.allowsReading(status) }
@@ -181,7 +186,6 @@ final class AppModel: ObservableObject {
         if granted, watcher == nil {
             watcher = LibraryWatcher { [weak self] in self?.libraryChanged() }
         }
-        pruneSets()
         let metrics = deviceMetrics()
         try? store.saveDeviceMetrics(metrics)
         try? store.saveAccess(AccessState(granted: granted, limited: status == .limited))
@@ -423,43 +427,19 @@ final class AppModel: ObservableObject {
         Library.available(set, store: store)?.count ?? set.items.count
     }
 
-    /// LibraryChanged drops photos deleted from the library from sets and pools, then refreshes
-    /// when anything left, so a deletion made while the app runs leaves the widgets at once.
+    /// LibraryChanged drops photos deleted from the library from every pool, then refreshes when any
+    /// left, so a deletion made while the app runs leaves the widgets at once. Sets keep every photo
+    /// the owner picked: a library that is briefly empty, or a new device that gave its photos new
+    /// identifiers, looks the same as a deletion. Counts and widgets leave out what cannot be found.
     private func libraryChanged() {
-        let changed = pruneSets()
+        objectWillChange.send()
         var purged = 0
         for key in store.manifests().keys {
             purged += Library.purgeGone(key, store: store)
         }
-        guard changed || purged > 0 else { return }
+        guard purged > 0 else { return }
         WidgetCenter.shared.reloadAllTimelines()
         refresh()
-    }
-
-    /// PruneSets removes photos deleted from the library from every set and its pools, except
-    /// those a Kept set has a copy of, and reports whether any set changed. It runs only with
-    /// full access, because with limited access a photo the owner stopped sharing looks the same
-    /// as a deleted one.
-    @discardableResult
-    private func pruneSets() -> Bool {
-        guard status == .authorized else { return false }
-        var changed: [PhotoSet] = []
-        for index in sets.indices {
-            let ids = sets[index].items.map(\.assetID)
-            guard let found = Library.available(sets[index], keepHidden: true, store: store),
-                  found.count < Set(ids).count
-            else { continue }
-            sets[index].items.removeAll { !found.contains($0.assetID) }
-            changed.append(sets[index])
-        }
-        guard !changed.isEmpty else { return false }
-        do {
-            try store.saveSets(sets)
-        } catch {
-            problem = "The set could not be saved."
-        }
-        changed.forEach(pruneSetPools)
-        return true
     }
 
     /// PruneSetPools removes photos taken out of a set from every pool built on it, keeping at

@@ -105,10 +105,10 @@ extension Library {
 
     /// Available returns the photos of a set Matboard can still show, from its own copies or the
     /// library. It is nil when a Kept set's copies cannot be listed, so no photo is taken for gone.
-    static func available(_ set: PhotoSet, keepHidden: Bool = false, store: Store) -> Set<String>? {
+    static func available(_ set: PhotoSet, store: Store) -> Set<String>? {
         guard let copies = try? copies(set, store: store) else { return nil }
         let rest = set.items.map(\.assetID).filter { copies[$0] == nil }
-        return Set(copies.keys).union(PhotoAccess.readable ? present(rest, keepHidden: keepHidden) : [])
+        return Set(copies.keys).union(PhotoAccess.readable ? present(rest) : [])
     }
 
     /// Photos returns a set's photos: the kept copy where there is one, and the library's photo

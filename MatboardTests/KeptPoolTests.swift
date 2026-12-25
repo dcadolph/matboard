@@ -124,7 +124,7 @@ final class KeptPoolTests: XCTestCase {
             XCTAssertEqual(Library.purgeGone(spec.key, store: store), 2 - test.wantLeft.count, "test \(testNum)")
             let left = try XCTUnwrap(try store.manifest(spec.key), "test \(testNum)").items.map(\.assetID)
             XCTAssertEqual(Set(left), test.wantLeft, "test \(testNum)")
-            XCTAssertEqual(Library.available(set, keepHidden: true, store: store), test.wantLeft, "test \(testNum)")
+            XCTAssertEqual(Library.available(set, store: store), test.wantLeft, "test \(testNum)")
         }
     }
 
@@ -133,7 +133,7 @@ final class KeptPoolTests: XCTestCase {
         let (store, set) = try await makeStore(["a"], copied: ["a"], keep: true)
         let manifest = try await fill(store, job(set))
         try Data("broken".utf8).write(to: store.keptDirectory.appendingPathComponent("index.json"))
-        XCTAssertNil(Library.available(set, keepHidden: true, store: store))
+        XCTAssertNil(Library.available(set, store: store))
         XCTAssertEqual(Library.purgeGone(manifest.key, store: store), 0)
         XCTAssertEqual(try store.manifest(manifest.key)?.items, manifest.items)
     }
