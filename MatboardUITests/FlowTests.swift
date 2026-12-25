@@ -41,6 +41,63 @@ final class FlowTests: UITestCase {
         app.navigationBars["Storage"].buttons.firstMatch.tap()
     }
 
+    /// CheckNotSaved closes the alert about a failed Save, and checks the editor is still open.
+    private func checkNotSaved(_ app: XCUIApplication, _ kind: String, editor: String) {
+        let alert = app.alerts["This \(kind) wasn't saved"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10), "no alert about the \(kind)")
+        XCTAssertTrue(keptLine(app, "There isn't enough space on this").exists)
+        snap(app, "not-saved-\(editor)")
+        alert.buttons["OK"].tap()
+        XCTAssertTrue(app.navigationBars[editor].waitForExistence(timeout: 5), "the editor closed")
+    }
+
+    /// TestFailedSave checks that a set or preset that cannot be saved or deleted says so, that its
+    /// editor stays open, and that the lists keep what is on disk.
+    func testFailedSave() {
+        var app = open(TestSwitch.resetSets)
+        startSet(app, "Safe") { Array($0.prefix(1)) }
+        flipKeep(app)
+        XCTAssertTrue(keptLine(app, "1 photo kept").waitForExistence(timeout: 20))
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Safe"].waitForExistence(timeout: 5))
+        app.terminate()
+
+        app = open(TestSwitch.failSaves)
+        startSet(app, "Lost") { Array($0.prefix(1)) }
+        app.buttons["Save"].tap()
+        checkNotSaved(app, "set", editor: "Lost")
+        app.navigationBars["Lost"].buttons["Cancel"].tap()
+        XCTAssertTrue(app.staticTexts["Safe"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Lost"].exists)
+
+        app.staticTexts["Safe"].tap()
+        XCTAssertTrue(app.navigationBars["Safe"].waitForExistence(timeout: 5))
+        flipKeep(app)
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.alerts["Remove 1 kept copy?"].waitForExistence(timeout: 5))
+        app.alerts.buttons["Remove"].tap()
+        checkNotSaved(app, "set", editor: "Safe")
+        app.navigationBars["Safe"].buttons["Cancel"].tap()
+
+        XCTAssertTrue(app.staticTexts["Safe"].waitForExistence(timeout: 5))
+        // A swipe on the short name is taken for a tap, so drag across the row.
+        let row = app.buttons["Safe, 1 photo"]
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).press(
+            forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5))
+        )
+        app.buttons["Delete"].tap()
+        XCTAssertTrue(app.alerts["This set wasn't deleted"].waitForExistence(timeout: 5))
+        snap(app, "not-deleted")
+        app.alerts.buttons["OK"].tap()
+        XCTAssertTrue(app.staticTexts["Safe"].waitForExistence(timeout: 5))
+
+        app.tabBars.buttons["Presets"].tap()
+        app.buttons["New preset"].tap()
+        XCTAssertTrue(app.navigationBars["New preset"].waitForExistence(timeout: 5))
+        app.buttons["Save"].tap()
+        checkNotSaved(app, "preset", editor: "New preset")
+    }
+
     /// TestFirstRun walks the first-run cards, grants access, and looks at the tabs.
     func testFirstRun() {
         let app = XCUIApplication()

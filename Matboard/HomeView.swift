@@ -18,6 +18,7 @@ struct HomeView: View {
             PresetsTab()
                 .tabItem { Label("Presets", systemImage: "slider.horizontal.3") }
         }
+        .problemAlert($model.problem)
         .sheet(item: $model.draft) { set in
             SetEditorView(set: set)
                 .environmentObject(model)
@@ -41,7 +42,9 @@ struct WidgetsTab: View {
         NavigationStack {
             List {
                 accessSection
-                if model.widgets.isEmpty {
+                if model.widgetsUnread {
+                    Text("Matboard couldn't check your widgets. Pull down to try again.")
+                } else if model.widgets.isEmpty {
                     emptySection
                 } else {
                     widgetSection
@@ -324,7 +327,7 @@ struct SetsTab: View {
                 .onDelete { offsets in
                     for set in offsets.map({ model.sets[$0] }) {
                         if model.deletingLoss(set).deleteWarning == nil {
-                            model.deleteSet(set)
+                            delete(set)
                         } else {
                             deleting = set
                         }
@@ -345,11 +348,20 @@ struct SetsTab: View {
                 "Delete this set?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                 presenting: deleting
             ) { set in
-                Button("Delete", role: .destructive) { model.deleteSet(set) }
+                Button("Delete", role: .destructive) { delete(set) }
                 Button("Cancel", role: .cancel) {}
             } message: { set in
                 Text(model.deletingLoss(set).deleteWarning?.message ?? "")
             }
+        }
+    }
+
+    /// Delete deletes a set, or says it could not.
+    private func delete(_ set: PhotoSet) {
+        do {
+            try model.deleteSet(set)
+        } catch {
+            model.problem = .notDeleted(.set)
         }
     }
 }
@@ -372,7 +384,7 @@ struct PresetsTab: View {
                         .tint(.primary)
                 }
                 .onDelete { offsets in
-                    offsets.map { model.presets[$0] }.forEach(model.deletePreset)
+                    offsets.map { model.presets[$0] }.forEach(delete)
                 }
                 Button {
                     editing = Preset(id: UUID(), name: "", look: .standard)
@@ -385,6 +397,15 @@ struct PresetsTab: View {
                 PresetEditorView(preset: preset)
                     .environmentObject(model)
             }
+        }
+    }
+
+    /// Delete deletes a preset, or says it could not.
+    private func delete(_ preset: Preset) {
+        do {
+            try model.deletePreset(preset)
+        } catch {
+            model.problem = .notDeleted(.preset)
         }
     }
 }

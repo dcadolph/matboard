@@ -252,4 +252,6 @@ enum TestSwitch {
     static let failCloud = "--fail-cloud"
     /// AskEarly asks about space as soon as anything is kept.
     static let askEarly = "--ask-early"
+    /// FailSaves makes every save of a set or preset fail as on a full disk.
+    static let failSaves = "--fail-saves"
 }

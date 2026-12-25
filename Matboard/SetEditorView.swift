@@ -83,6 +83,8 @@ struct SetEditorView: View {
     @State private var large: Set<String>?
     /// Away is true while the app is in the background.
     @State private var away = false
+    /// Failed says why the last Save did not work.
+    @State private var failed: Problem?
     /// Discarding asks before a swipe down throws changes away.
     @State private var discarding = false
 
@@ -220,6 +222,7 @@ struct SetEditorView: View {
                 }
             }
             .background(SwipeGuard(active: changed) { discarding = true })
+            .problemAlert($failed)
             .alert("Discard changes?", isPresented: $discarding) {
                 Button("Discard", role: .destructive, action: discard)
                 Button("Keep Editing", role: .cancel) {}
@@ -436,13 +439,21 @@ extension SetEditorView {
         }
     }
 
-    /// Save saves the set and closes the editor. The app makes any copies still missing.
+    /// Save saves the set and closes the editor. The app makes any copies still missing. When the set
+    /// cannot be saved, the editor stays open as it was.
     private func save() {
-        if set.name.trimmingCharacters(in: .whitespaces).isEmpty {
-            set.name = "My photos"
+        var named = set
+        if named.name.trimmingCharacters(in: .whitespaces).isEmpty {
+            named.name = "My photos"
+        }
+        do {
+            try model.saveSet(named, made: keeping.made)
+        } catch {
+            failed = .notSaved(.set, error)
+            copyIfKept()
+            return
         }
         model.store.dropDraft()
-        model.saveSet(set, made: keeping.made)
         dismiss()
     }
 

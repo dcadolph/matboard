@@ -18,9 +18,90 @@ final class ModelTests: XCTestCase {
         return Store(root: root)
     }
 
+    /// Block makes every write to the store's settings fail, or lets them work again.
+    private func block(_ store: Store, _ blocked: Bool) throws {
+        try FileManager.default.setAttributes(
+            [.posixPermissions: blocked ? 0o555 : 0o755], ofItemAtPath: store.root.appendingPathComponent("config").path
+        )
+    }
+
     /// Set returns a set of ids.
     private func set(_ name: String, _ ids: [String], keep: Bool = false) -> PhotoSet {
         PhotoSet(id: UUID(), name: name, items: ids.map { SetItem(assetID: $0, focus: nil) }, keep: keep)
+    }
+
+    /// Preset returns a preset with the standard look.
+    private func preset(_ name: String) -> Preset { Preset(id: UUID(), name: name, look: .standard) }
+
+    /// TestFailedSetSave checks a set that cannot be written is reported, leaves the list as it is on
+    /// disk, and costs no kept copy, and that saving again works once there is room.
+    func testFailedSetSave() throws {
+        let store = try makeStore()
+        let old = set("Old", ["a"])
+        try store.saveSets([old])
+        try store.addKept(
+            KeptPhoto(
+                assetID: "n", file: "n.heic", date: nil, latitude: nil, longitude: nil, place: nil, width: 4, height: 3,
+                provisional: true
+            ), data: Data([1])
+        )
+        let model = AppModel(store: store)
+        model.load()
+        var renamed = old
+        renamed.name = "Renamed"
+        let new = set("New", ["n"], keep: true)
+
+        try block(store, true)
+        XCTAssertThrowsError(try model.saveSet(new, made: ["n"]))
+        XCTAssertEqual(model.sets, [old])
+        XCTAssertThrowsError(try model.saveSet(renamed))
+        XCTAssertEqual(model.sets, [old])
+        XCTAssertThrowsError(try model.deleteSet(old))
+        XCTAssertEqual(model.sets, [old])
+        XCTAssertEqual(try store.sets(), [old])
+        XCTAssertNotNil(try store.kept()["n"])
+
+        try block(store, false)
+        try model.saveSet(new, made: ["n"])
+        XCTAssertEqual(model.sets, [old, new])
+        XCTAssertEqual(try store.sets(), [old, new])
+        XCTAssertEqual(try store.kept()["n"]?.provisional, false)
+    }
+
+    /// TestFailedPresetSave checks the same for presets.
+    func testFailedPresetSave() throws {
+        let store = try makeStore()
+        let old = preset("Old")
+        try store.savePresets([old])
+        let model = AppModel(store: store)
+        model.load()
+
+        try block(store, true)
+        XCTAssertThrowsError(try model.savePreset(preset("New")))
+        XCTAssertEqual(model.presets, [old])
+        XCTAssertThrowsError(try model.deletePreset(old))
+        XCTAssertEqual(model.presets, [old])
+
+        try block(store, false)
+        try model.deletePreset(old)
+        XCTAssertEqual(try store.presets(), [])
+    }
+
+    /// TestProblemWords checks each alert.
+    func testProblemWords() {
+        let full = "There isn't enough space on this iPad. Free up some space, then tap Save again."
+        let again = "Something went wrong. Tap Save to try again."
+        let tests: [(got: Problem, wantTitle: String, wantMessage: String)] = [
+            (.notSaved(.set, StoreError.full, device: "iPad"), "This set wasn't saved", full), // Test 0: Full disk.
+            (.notSaved(.set, StoreError.write), "This set wasn't saved", again), // Test 1: Any other reason.
+            (.notSaved(.preset, StoreError.full, device: "iPad"), "This preset wasn't saved", full), // Test 2: Preset.
+            (.notSaved(.preset, StoreError.decode), "This preset wasn't saved", again), // Test 3: Unreadable file.
+            (.notDeleted(.set), "This set wasn't deleted", "Something went wrong. Try again."), // Test 4: Delete.
+            (.notDeleted(.preset), "This preset wasn't deleted", "Something went wrong. Try again."), // Test 5: Delete.
+        ]
+        for (testNum, test) in tests.enumerated() {
+            XCTAssertEqual(test.got, Problem(title: test.wantTitle, message: test.wantMessage), "test \(testNum)")
+        }
     }
 
     /// TestMissingPhotosStay checks a set keeps photos the library cannot find, as when the library is

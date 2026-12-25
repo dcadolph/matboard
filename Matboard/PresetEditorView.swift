@@ -6,6 +6,8 @@ struct PresetEditorView: View {
     @Environment(\.dismiss) private var dismiss
     /// Preset is the preset being edited.
     @State var preset: Preset
+    /// Failed says why the last Save did not work.
+    @State private var failed: Problem?
 
     var body: some View {
         NavigationStack {
@@ -35,15 +37,24 @@ struct PresetEditorView: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        if preset.name.trimmingCharacters(in: .whitespaces).isEmpty {
-                            preset.name = "My look"
-                        }
-                        model.savePreset(preset)
-                        dismiss()
-                    }
+                    Button("Save", action: save)
                 }
             }
+            .problemAlert($failed)
+        }
+    }
+
+    /// Save saves the preset and closes the editor, which stays open as it was when that fails.
+    private func save() {
+        var named = preset
+        if named.name.trimmingCharacters(in: .whitespaces).isEmpty {
+            named.name = "My look"
+        }
+        do {
+            try model.savePreset(named)
+            dismiss()
+        } catch {
+            failed = .notSaved(.preset, error)
         }
     }
 

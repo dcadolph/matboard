@@ -18,6 +18,9 @@ enum TestSwitches {
     /// AskEarly asks about space as soon as anything is kept, instead of past 1 GB.
     static let askEarly = "--ask-early"
 
+    /// FailSaves makes every save of a set or preset fail as on a full disk.
+    static let failSaves = "--fail-saves"
+
     /// On reports whether the app was launched with a switch.
     static func on(_ name: String) -> Bool {
         #if DEBUG

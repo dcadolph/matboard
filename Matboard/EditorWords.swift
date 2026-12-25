@@ -1,4 +1,5 @@
 import Photos
+import SwiftUI
 import UIKit
 
 /// AccessCard is what the set editor says while Matboard cannot see any photos.
@@ -71,6 +72,52 @@ enum KeepLine {
         case .iCloud: return "Matboard will try \(rest) again when it can reach iCloud."
         case .other: return "Matboard will try \(rest) again the next time you open it."
         }
+    }
+}
+
+/// Problem is an alert about something that did not work.
+struct Problem: Equatable {
+    /// Kind is what could not be saved or deleted.
+    enum Kind: String {
+        case set
+        case preset
+    }
+
+    /// Title says what did not happen.
+    var title: String
+    /// Message says why, when known, and what to do.
+    var message: String
+
+    /// Unreadable says the saved sets or presets could not be read at launch.
+    static let unreadable = Problem(
+        title: "Matboard couldn't read your sets and presets", message: "Close Matboard and open it again."
+    )
+
+    /// NotSaved words a failed Save.
+    static func notSaved(_ kind: Kind, _ error: Error, device: String = deviceName) -> Problem {
+        var message = "Something went wrong. Tap Save to try again."
+        if case StoreError.full = error {
+            message = "There isn't enough space on this \(device). Free up some space, then tap Save again."
+        }
+        return Problem(title: "This \(kind.rawValue) wasn't saved", message: message)
+    }
+
+    /// NotDeleted words a failed delete.
+    static func notDeleted(_ kind: Kind) -> Problem {
+        Problem(title: "This \(kind.rawValue) wasn't deleted", message: "Something went wrong. Try again.")
+    }
+}
+
+extension View {
+    /// ProblemAlert shows a problem with an OK button, which clears it.
+    func problemAlert(_ problem: Binding<Problem?>) -> some View {
+        alert(
+            problem.wrappedValue?.title ?? "",
+            isPresented: Binding(get: { problem.wrappedValue != nil }, set: { if !$0 { problem.wrappedValue = nil } }),
+            presenting: problem.wrappedValue
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { Text($0.message) }
     }
 }
 

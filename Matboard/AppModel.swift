@@ -59,8 +59,10 @@ final class AppModel: ObservableObject {
     @Published var draft: PhotoSet?
     /// KeepFailures holds the photos Kept sets still lack, and why the last run could not copy them.
     @Published private(set) var keepFailures: [String: KeepFailure] = [:]
-    /// Problem is the last error worth showing.
-    @Published var problem: String?
+    /// Problem is the error to show, until the owner closes its alert.
+    @Published var problem: Problem?
+    /// WidgetsUnread is true while iOS would not say which widgets are on the Home Screen.
+    @Published private(set) var widgetsUnread = false
 
     /// NoMatch is the status of a widget whose settings match no photos.
     static let noMatch = "No photos match this widget's settings"
@@ -94,7 +96,7 @@ final class AppModel: ObservableObject {
             sets = try store.sets()
             presets = try store.presets()
         } catch {
-            problem = "Saved sets or presets could not be read."
+            problem = .unreadable
         }
         if let left = store.takeDraft(now: Date()) { draft = left }
     }
@@ -196,9 +198,10 @@ final class AppModel: ObservableObject {
             }
         } catch {
             log.error("widget list failed: \(error.localizedDescription, privacy: .public)")
-            problem = "The widget list could not be read."
+            widgetsUnread = true
             return
         }
+        widgetsUnread = false
         let mine = configurations.filter { $0.kind == WidgetKinds.photo }
         if granted {
             saveAlbums()
@@ -357,17 +360,22 @@ final class AppModel: ObservableObject {
         return "This source sees only the photos you shared with Matboard. Allow full access to use all of them."
     }
 
-    /// SaveSet adds or replaces a set and refreshes the widgets that use it. Made holds photos the
-    /// editor copied. Copies the saved sets no longer use are deleted, and the refresh makes any
-    /// still missing.
-    func saveSet(_ set: PhotoSet, made: Set<String> = []) {
-        let before = PhotoSet.keptIDs(sets.filter { $0.id == set.id }).union(made)
-        if let index = sets.firstIndex(where: { $0.id == set.id }) {
-            sets[index] = set
-        } else {
-            sets.append(set)
+    /// SaveSet adds or replaces a set and refreshes the widgets that use it, or throws and changes
+    /// nothing. Made holds photos the editor copied. Copies the saved sets no longer use are deleted,
+    /// and the refresh makes any still missing.
+    func saveSet(_ set: PhotoSet, made: Set<String> = []) throws {
+        var before = made
+        try changeSets { sets in
+            before.formUnion(PhotoSet.keptIDs(sets.filter { $0.id == set.id }))
+            if let index = sets.firstIndex(where: { $0.id == set.id }) {
+                sets[index] = set
+            } else {
+                sets.append(set)
+            }
         }
-        persistSets(changed: set.id, unkept: before.subtracting(PhotoSet.keptIDs([set])))
+        pruneSetPools(set)
+        dropCopies(before.subtracting(PhotoSet.keptIDs([set])))
+        refresh()
     }
 
     /// SavingLoss works out what saving a set would delete for good.
@@ -394,31 +402,32 @@ final class AppModel: ObservableObject {
         Library.present(Array(ids), keepHidden: true)
     }
 
-    /// DeleteSet removes a set and the copies only it used.
-    func deleteSet(_ set: PhotoSet) {
-        sets.removeAll { $0.id == set.id }
-        persistSets(changed: nil, unkept: PhotoSet.keptIDs([set]))
+    /// DeleteSet removes a set and the copies only it used, or throws and changes nothing.
+    func deleteSet(_ set: PhotoSet) throws {
+        try changeSets { $0.removeAll { $0.id == set.id } }
+        dropCopies(PhotoSet.keptIDs([set]))
+        refresh()
     }
 
-    /// PersistSets writes the sets, then deletes the copies in unkept that no saved set uses. The
-    /// store checks the sets on disk, so a failed write never costs a copy. A changed set's pools
-    /// drop photos no longer in it, and the refresh that follows fills them again.
-    private func persistSets(changed: UUID?, unkept: Set<String>) {
+    /// ChangeSets applies a change to the sets on disk, and shows it only once it is written, so the
+    /// list never holds a set that would be gone at the next launch.
+    private func changeSets(_ change: (inout [PhotoSet]) -> Void) throws {
+        var changed = try store.sets()
+        change(&changed)
+        if TestSwitches.on(TestSwitches.failSaves) { throw StoreError.full }
+        try store.saveSets(changed)
+        sets = changed
+    }
+
+    /// DropCopies deletes the kept copies in ids that no saved set uses, and confirms the rest. Call
+    /// it only after the sets are written.
+    private func dropCopies(_ ids: Set<String>) {
         do {
-            try store.saveSets(sets)
-        } catch {
-            problem = "The set could not be saved."
-        }
-        if let changed, let set = sets.first(where: { $0.id == changed }) {
-            pruneSetPools(set)
-        }
-        do {
-            try store.removeKept(unkept)
+            try store.removeKept(ids)
             try store.confirmKept()
         } catch {
             log.error("kept copies not updated: \(String(describing: error), privacy: .public)")
         }
-        refresh()
     }
 
     /// ReadableCount counts the photos in a set that a widget can show, leaving out photos not
@@ -460,29 +469,30 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// SavePreset adds or replaces a preset.
-    func savePreset(_ preset: Preset) {
-        if let index = presets.firstIndex(where: { $0.id == preset.id }) {
-            presets[index] = preset
-        } else {
-            presets.append(preset)
+    /// SavePreset adds or replaces a preset, or throws and changes nothing.
+    func savePreset(_ preset: Preset) throws {
+        try changePresets { presets in
+            if let index = presets.firstIndex(where: { $0.id == preset.id }) {
+                presets[index] = preset
+            } else {
+                presets.append(preset)
+            }
         }
-        persistPresets()
     }
 
-    /// DeletePreset removes a preset.
-    func deletePreset(_ preset: Preset) {
-        presets.removeAll { $0.id == preset.id }
-        persistPresets()
+    /// DeletePreset removes a preset, or throws and changes nothing.
+    func deletePreset(_ preset: Preset) throws {
+        try changePresets { $0.removeAll { $0.id == preset.id } }
     }
 
-    /// PersistPresets writes the presets and prepares widgets again.
-    private func persistPresets() {
-        do {
-            try store.savePresets(presets)
-        } catch {
-            problem = "The preset could not be saved."
-        }
+    /// ChangePresets applies a change to the presets on disk, shows it once it is written, and
+    /// prepares widgets again.
+    private func changePresets(_ change: (inout [Preset]) -> Void) throws {
+        var changed = try store.presets()
+        change(&changed)
+        if TestSwitches.on(TestSwitches.failSaves) { throw StoreError.full }
+        try store.savePresets(changed)
+        presets = changed
         refresh()
     }
 }
