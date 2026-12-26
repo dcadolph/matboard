@@ -91,6 +91,8 @@ struct SetEditorView: View {
     @State private var failed: Problem?
     /// Discarding asks before a swipe down throws changes away.
     @State private var discarding = false
+    /// SquareSide is the edge length of a photo in the grid, in points.
+    private static let squareSide: CGFloat = 80
 
     var body: some View {
         NavigationStack {
@@ -279,36 +281,12 @@ extension SetEditorView {
             } else if !gridItems.isEmpty {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 4)], spacing: 4) {
                     ForEach(gridItems, id: \.assetID) { item in
-                        Thumbnail(assetID: item.assetID, side: 80)
-                            .overlay(alignment: .topTrailing) {
-                                if item.focus != nil {
-                                    Image(systemName: "scope")
-                                        .font(.caption2)
-                                        .padding(3)
-                                        .background(.ultraThinMaterial, in: Circle())
-                                        .padding(3)
-                                }
-                            }
-                            .overlay(alignment: .bottomTrailing) {
-                                if showsCloud(item.assetID) {
-                                    Image(systemName: "icloud")
-                                        .font(.caption2)
-                                        .padding(3)
-                                        .background(.ultraThinMaterial, in: Circle())
-                                        .padding(3)
-                                        .accessibilityLabel("Not kept yet")
-                                }
-                            }
-                            .onTapGesture { focusing = item }
-                            .contextMenu {
-                                Button("Set focus point") { focusing = item }
-                                Button("Remove", role: .destructive) {
-                                    set.items.removeAll { $0.assetID == item.assetID }
-                                }
-                            }
+                        if isHidden(item) { hiddenSquare(item) } else { square(item) }
                     }
                 }
-                if photos.whole, hiddenCount > 0 { Text(HiddenWords.some(hiddenCount)) }
+                if photos.whole, hiddenCount > 0 {
+                    Text(hiddenCount == set.items.count ? HiddenWords.all : HiddenWords.some(hiddenCount))
+                }
             }
             if !photos.lostAll(set.items) {
                 Button(action: pick) { Label("Add photos", systemImage: "plus") }
@@ -327,6 +305,55 @@ extension SetEditorView {
             if model.granted, !photos.lostAll(set.items) {
                 Text("Tap a photo to choose the point its crop keeps in view. Touch and hold to remove it.")
             }
+        }
+    }
+
+    /// Square shows a photo of the set. A tap chooses the point its crop keeps in view.
+    private func square(_ item: SetItem) -> some View {
+        Thumbnail(assetID: item.assetID, side: Self.squareSide)
+            .overlay(alignment: .topTrailing) {
+                if item.focus != nil {
+                    Image(systemName: "scope")
+                        .font(.caption2)
+                        .padding(3)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .padding(3)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if showsCloud(item.assetID) {
+                    Image(systemName: "icloud")
+                        .font(.caption2)
+                        .padding(3)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .padding(3)
+                        .accessibilityLabel("Not kept yet")
+                }
+            }
+            .onTapGesture { focusing = item }
+            .contextMenu {
+                Button("Set focus point") { focusing = item }
+                removeButton(item)
+            }
+    }
+
+    /// HiddenSquare stands in for a photo hidden in Photos, even when Matboard holds a copy, since its
+    /// owner chose not to see it.
+    private func hiddenSquare(_ item: SetItem) -> some View {
+        Thumbnail.background
+            .frame(width: Self.squareSide, height: Self.squareSide)
+            .overlay { Image(systemName: "eye.slash").foregroundStyle(.secondary) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(HiddenWords.square)
+            .contextMenu { removeButton(item) }
+    }
+
+    /// RemoveButton takes one photo out of the set, offering Undo.
+    private func removeButton(_ item: SetItem) -> some View {
+        Button("Remove", role: .destructive) {
+            let old = set.items.map(\.assetID)
+            set.items.removeAll { $0.assetID == item.assetID }
+            offerUndo([item], order: old)
         }
     }
 
@@ -414,6 +441,9 @@ extension SetEditorView {
 
     /// MissingItems are the set's photos that Matboard cannot find anywhere.
     private var missingItems: [SetItem] { return set.items.filter { photos.missing.contains($0.assetID) } }
+
+    /// IsHidden reports whether a photo is known to be hidden in Photos.
+    private func isHidden(_ item: SetItem) -> Bool { photos.whole && photos.hidden.contains(item.assetID) }
 
     /// HiddenCount is how many of the set's photos are hidden in Photos.
     private var hiddenCount: Int { return set.items.filter { photos.hidden.contains($0.assetID) }.count }
@@ -687,11 +717,13 @@ struct Thumbnail: View {
     var assetID: String
     /// Side is the thumbnail's edge length in points.
     var side: CGFloat
+    /// Background shows until the photo loads.
+    static let background = Color.secondary.opacity(0.15)
     /// Image is the loaded thumbnail.
     @State private var image: UIImage?
 
     var body: some View {
-        Color.secondary.opacity(0.15)
+        Self.background
             .frame(width: side, height: side)
             .overlay {
                 if let image {

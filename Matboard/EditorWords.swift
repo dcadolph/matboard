@@ -108,6 +108,11 @@ enum KeptWords {
 
 /// HiddenWords is what the editor says about photos in a set that are hidden in Photos.
 enum HiddenWords {
+    /// Square is what VoiceOver says for a hidden photo.
+    static let square = "Hidden in Photos"
+    /// All says that no photo of the set can show.
+    static let all = "Every photo in this set is hidden in Photos, so widgets can't show it."
+
     /// Some says how many photos are hidden, and that widgets leave them out.
     static func some(_ count: Int) -> String {
         count == 1

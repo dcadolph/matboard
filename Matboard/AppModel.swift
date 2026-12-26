@@ -345,11 +345,12 @@ final class AppModel: ObservableObject {
                 ))
             case .ready(let spec):
                 let start = intent.start ?? 0
+                let path = photoPath(for: spec, start: start)
                 resolved.append((family, spec, start))
                 rows.append(WidgetRow(
                     id: "\(rows.count)-\(spec.key)", family: family, source: source(for: intent),
                     poolKey: spec.key, start: start, status: status(for: spec.key), photos: photoCount(spec.key),
-                    photoPath: photoPath(for: spec, start: start), warning: warning(for: spec)
+                    photoPath: path, warning: warning(for: spec)
                 ))
             }
         }
@@ -467,8 +468,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// PhotoPath returns the prepared photo a widget with this spec and start shows now.
-    private func photoPath(for spec: PoolSpec, start: Int) -> String? {
+    /// PhotoPath returns the prepared photo a widget with this spec and start shows now. Like the
+    /// widget, it first drops photos deleted or hidden since the pool was made.
+    func photoPath(for spec: PoolSpec, start: Int) -> String? {
+        _ = Library.purgeGone(spec.key, store: store)
         guard let manifest = try? store.manifest(spec.key) else { return nil }
         let offset = ((try? store.state(spec.key))?.offset ?? 0) + start
         guard let item = CurrentPhoto.item(manifest, spec: spec, offset: offset, now: Date(), calendar: .current)

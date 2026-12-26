@@ -91,8 +91,24 @@ final class HiddenTests: XCTestCase {
         XCTAssertEqual(Library.unhidden(["b", id, "a"]), ["b", id, "a"])
     }
 
+    /// TestWidgetRow checks the Widgets tab draws the photo the widget moves on to, never the hidden one,
+    /// and nothing when every photo is hidden.
+    @MainActor
+    func testWidgetRow() async throws {
+        let id = try hidePhoto()
+        for (ids, want) in [([id, "a"], "a.heic"), ([id], nil)] {
+            let (store, _, spec) = try await makeStore(ids, keep: true)
+            let model = AppModel(store: store)
+            for start in 0..<2 {
+                let path = model.photoPath(for: spec, start: start)
+                XCTAssertEqual(path.map { ($0 as NSString).lastPathComponent }, want, "\(ids.count) photos, start \(start)")
+            }
+        }
+    }
+
     /// TestWords checks what the editor says about hidden photos.
     func testWords() {
+        XCTAssertEqual(HiddenWords.all, "Every photo in this set is hidden in Photos, so widgets can't show it.")
         XCTAssertEqual(HiddenWords.some(1), "1 photo in this set is hidden in Photos, so widgets don't show it.")
         XCTAssertEqual(HiddenWords.some(2), "2 photos in this set are hidden in Photos, so widgets don't show them.")
     }
