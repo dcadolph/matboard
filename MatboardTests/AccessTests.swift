@@ -38,6 +38,29 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(AccessCard.picked(3), "3 photos picked. Matboard can't show them yet.")
     }
 
+    /// TestAddWidgetSteps checks the words and stills for each version of iOS, and that the plus button's
+    /// animation skips the menu.
+    func testAddWidgetSteps() {
+        let end = " Choose Matboard, pick a size, and tap Add Widget."
+        let tests: [(steps: AddWidgetSteps, want: String, wantStills: [String])] = [
+            ( // Test 0: iOS 18 and later.
+                .edit, "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget." + end,
+                ["Touch and hold the Home Screen", "Tap Edit, then Add Widget", "Choose Matboard", "Tap Add Widget"]
+            ),
+            ( // Test 1: iOS 17.
+                .plus, "Touch and hold an empty spot on your Home Screen, then tap the plus button at the top." + end,
+                ["Touch and hold the Home Screen", "Tap the plus button", "Choose Matboard", "Tap Add Widget"]
+            ),
+        ]
+        for (testNum, test) in tests.enumerated() {
+            XCTAssertEqual(test.steps.sentence, test.want, "test \(testNum)")
+            XCTAssertEqual(test.steps.stills.map(\.caption), test.wantStills, "test \(testNum)")
+            XCTAssertEqual(test.steps.moment(test.steps.loop), AddWidgetScene.end, accuracy: 0.001, "test \(testNum)")
+        }
+        XCTAssertEqual(AddWidgetSteps.edit.moment(2.5), 2.5)
+        XCTAssertGreaterThanOrEqual(AddWidgetSteps.plus.moment(1.91), 3)
+    }
+
     /// TestPlaceNote checks the preset editor says a location is sent exactly when a caption shows a place.
     func testPlaceNote() {
         let note = "To find a place name, Matboard sends the photo's location to Apple. The photo stays on this iPad."

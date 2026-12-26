@@ -38,6 +38,12 @@ enum TestSwitches {
     /// Hidden album is locked.
     static let lockOne = "--lock-one"
 
+    /// PlusSteps shows the steps for adding a widget on iOS 17.
+    static let plusSteps = "--plus-steps"
+
+    /// NoWidgets makes the Home Screen count as having no widgets.
+    static let noWidgets = "--no-widgets"
+
     /// On reports whether the app was launched with a switch.
     static func on(_ name: String) -> Bool {
         #if DEBUG

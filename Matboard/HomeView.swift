@@ -153,7 +153,7 @@ struct WidgetsTab: View {
             VStack(spacing: 14) {
                 AddWidgetAnimation()
                     .frame(height: 260)
-                Text(AddWidgetSteps.short)
+                Text(AddWidgetSteps.current.sentence)
                     .font(.subheadline)
                     .multilineTextAlignment(.center)
                 Button("Show me again") { showCards(.fromAddWidget) }

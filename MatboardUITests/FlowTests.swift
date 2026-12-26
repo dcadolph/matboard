@@ -220,6 +220,29 @@ final class FlowTests: UITestCase {
         XCTAssertFalse(app.staticTexts["Your photos, framed."].exists)
     }
 
+    /// TestAddWidgetSteps checks the words and takes pictures of the drawing for iOS 17 and for later versions.
+    func testAddWidgetSteps() {
+        for (name, switches, words) in [
+            ("edit", [], "tap Edit, then Add Widget."),
+            ("plus", [TestSwitch.plusSteps], "tap the plus button at the top."),
+        ] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-seenFirstRun", "YES", TestSwitch.noWidgets] + switches
+            app.launch()
+            let match = NSPredicate(format: "label CONTAINS %@", words)
+            XCTAssertTrue(app.staticTexts.matching(match).firstMatch.waitForExistence(timeout: 20), "\(name) tab")
+            app.buttons["Help"].tap()
+            app.buttons["Adding a widget"].tap()
+            XCTAssertTrue(app.staticTexts["Add a widget."].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts.matching(match).firstMatch.exists, "\(name) card")
+            for part in 1...12 {
+                snap(app, String(format: "steps-%@-%02d", name, part))
+                usleep(500_000)
+            }
+            app.terminate()
+        }
+    }
+
     /// TestKeptSet makes a two-photo set, keeps it, and checks what asks before copies go.
     func testKeptSet() {
         let app = open(TestSwitch.resetSets)

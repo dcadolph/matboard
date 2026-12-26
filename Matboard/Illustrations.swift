@@ -237,17 +237,58 @@ struct IconGrid: View {
     }
 }
 
-/// AddWidgetSteps holds the written steps that sit under every picture of adding a widget.
+/// AddWidgetSteps holds the written steps that sit under every picture of adding a widget. They differ by
+/// iOS version, since the Home Screen does.
 enum AddWidgetSteps {
-    /// Short is the one-line version.
-    static let short = "Touch and hold the Home Screen, tap Edit, then Add Widget, and choose Matboard."
-    /// Stills are the moments and captions shown in place of the animation when Reduce Motion is on.
-    static let stills: [(time: Double, caption: String)] = [
-        (0.9, "Touch and hold the Home Screen"),
-        (1.8, "Tap Edit"),
-        (2.8, "Tap Add Widget"),
-        (4.1, "Choose Matboard"),
-    ]
+    /// Edit is iOS 18 and later, where Add Widget is in the Edit menu.
+    case edit
+    /// Plus is iOS 17, where a plus button opens the widgets at once.
+    case plus
+
+    /// Still is one moment shown in place of the animation when Reduce Motion is on.
+    struct Still: Equatable {
+        /// Time is the moment of the drawing, in seconds.
+        var time: Double
+        /// Caption says what to do.
+        var caption: String
+    }
+
+    /// Current is the steps for this device's version of iOS.
+    static var current: AddWidgetSteps {
+        if TestSwitches.on(TestSwitches.plusSteps) { return .plus }
+        if #available(iOS 18, *) { return .edit }
+        return .plus
+    }
+
+    /// Sentence is the steps in words.
+    var sentence: String {
+        let open = self == .edit ? ", tap Edit, then Add Widget." : ", then tap the plus button at the top."
+        return "Touch and hold an empty spot on your Home Screen\(open)"
+            + " Choose Matboard, pick a size, and tap Add Widget."
+    }
+
+    /// Stills are the moments shown when Reduce Motion is on.
+    var stills: [Still] {
+        [
+            Still(time: 0.9, caption: "Touch and hold the Home Screen"),
+            self == .edit
+                ? Still(time: 2.8, caption: "Tap Edit, then Add Widget")
+                : Still(time: 1.75, caption: "Tap the plus button"),
+            Still(time: 4.05, caption: "Choose Matboard"),
+            Still(time: 5.45, caption: "Tap Add Widget"),
+        ]
+    }
+
+    /// MenuStart and MenuEnd are the moments of the drawing between which the Edit menu is open.
+    private static let menuStart = 1.9, menuEnd = 3.0
+
+    /// Loop is the length of one pass of the animation, about a second of it a pause.
+    var loop: Double { AddWidgetScene.end - (self == .edit ? 0 : Self.menuEnd - Self.menuStart) }
+
+    /// Moment returns the moment of the drawing at a time in the pass. The plus button skips the menu.
+    func moment(_ time: Double) -> Double {
+        self == .plus && time > Self.menuStart ? time + Self.menuEnd - Self.menuStart : time
+    }
 }
 
 /// AddWidgetAnimation loops a drawn walk-through of adding a widget, or shows four stills when
@@ -256,14 +297,16 @@ struct AddWidgetAnimation: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Began is when the loop started, so it always opens on the first step.
     @State private var began = Date()
+    /// Steps are the ones to draw.
+    private let steps = AddWidgetSteps.current
 
     var body: some View {
         Group {
             if reduceMotion {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    ForEach(AddWidgetSteps.stills, id: \.caption) { still in
+                    ForEach(steps.stills, id: \.caption) { still in
                         VStack(spacing: 4) {
-                            AddWidgetScene(time: still.time)
+                            AddWidgetScene(time: still.time, steps: steps)
                                 .frame(height: 120)
                             Text(still.caption)
                                 .font(.caption2)
@@ -275,7 +318,9 @@ struct AddWidgetAnimation: View {
             } else {
                 TimelineView(.animation) { context in
                     let elapsed = context.date.timeIntervalSince(began)
-                    AddWidgetScene(time: elapsed.truncatingRemainder(dividingBy: AddWidgetScene.loop))
+                    AddWidgetScene(
+                        time: steps.moment(elapsed.truncatingRemainder(dividingBy: steps.loop)), steps: steps
+                    )
                 }
             }
         }
@@ -286,15 +331,17 @@ struct AddWidgetAnimation: View {
 
 /// AddWidgetScene draws the walk-through at one moment, so the loop and the stills share a drawing.
 struct AddWidgetScene: View {
-    /// Loop is the length of one pass, about six seconds of steps and a one second pause.
-    static let loop = 7.0
-    /// Time is the moment to draw, in seconds from the start of the pass.
+    /// End is the last moment, after about seven seconds of steps and a one second pause.
+    static let end = 8.3
+    /// Time is the moment to draw, in seconds.
     var time: Double
+    /// Steps decide between the Edit button with its menu and the plus button.
+    var steps: AddWidgetSteps
 
     var body: some View {
         PhoneFrame { size in
             let u = size.width / 100
-            let editing = time >= 1.0 && time < 5.6
+            let editing = time >= 1.0 && time < 6.9
             let wiggle = editing ? sin(time * 38) * 2.5 : 0
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 5 * u) {
@@ -322,7 +369,7 @@ struct AddWidgetScene: View {
 
     /// DroppedWidget is the new widget falling into the top left of the grid.
     private func droppedWidget(u: CGFloat, wiggle: Double) -> some View {
-        let fall = ramp(4.5, 5.1)
+        let fall = ramp(5.8, 6.4)
         return MattedPhoto(palette: .sunset, mat: 0.1, corner: 0.2)
             .frame(width: 41 * u, height: 41 * u)
             .rotationEffect(.degrees(wiggle))
@@ -332,22 +379,25 @@ struct AddWidgetScene: View {
             .shadow(color: .black.opacity(0.25), radius: 2 * u, y: u)
     }
 
-    /// EditButton is the Edit pill that appears while the Home Screen is being edited.
+    /// EditButton is the Edit or plus pill that appears while the Home Screen is being edited.
     private func editButton(u: CGFloat) -> some View {
-        Text("Edit")
+        Group {
+            if steps == .edit { Text("Edit") } else { Image(systemName: "plus") }
+        }
             .font(.system(size: 7.5 * u, weight: .semibold))
             .foregroundStyle(.white)
+            .frame(height: 9 * u)
             .padding(.leading, 5 * u)
-            .padding(.trailing, 12 * u)
+            .padding(.trailing, steps == .edit ? 12 * u : 5 * u)
             .padding(.vertical, 2.4 * u)
             .background(.white.opacity(0.28), in: Capsule())
             .offset(x: 5 * u, y: 3 * u)
-            .opacity(ramp(1.05, 1.25) * (1 - ramp(5.5, 5.7)))
+            .opacity(ramp(1.05, 1.25) * (1 - ramp(6.8, 7.0)))
     }
 
     /// AddWidgetMenu is the small menu holding Add Widget.
     private func addWidgetMenu(u: CGFloat) -> some View {
-        let shown = ramp(1.9, 2.1) * (1 - ramp(3.0, 3.2))
+        let shown = steps == .plus ? 0 : ramp(1.9, 2.1) * (1 - ramp(3.0, 3.2))
         return HStack(spacing: 2.5 * u) {
             Image(systemName: "plus.rectangle.on.rectangle")
             Text("Add Widget").lineLimit(1).fixedSize()
@@ -365,9 +415,10 @@ struct AddWidgetScene: View {
         .opacity(shown)
     }
 
-    /// Gallery is the widget gallery sliding up with Matboard in its list.
+    /// Gallery is the widget gallery sliding up with Matboard in its list, then Matboard's sizes.
     private func gallery(size: CGSize, u: CGFloat) -> some View {
-        let up = ramp(3.0, 3.4) * (1 - ramp(4.3, 4.6))
+        let up = ramp(3.0, 3.4) * (1 - ramp(5.6, 5.9))
+        let chosen = ramp(4.3, 4.6)
         let height = size.height * 0.62
         return VStack(alignment: .leading, spacing: 3.5 * u) {
             Capsule().fill(.secondary).frame(width: 12 * u, height: 1.2 * u).frame(maxWidth: .infinity)
@@ -383,11 +434,38 @@ struct AddWidgetScene: View {
             }
             Spacer(minLength: 0)
         }
+        .opacity(1 - chosen)
+        .overlay { sizes(u: u).opacity(chosen) }
         .padding(5 * u)
         .frame(width: size.width, height: height, alignment: .top)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8 * u, style: .continuous))
         .offset(y: size.height - height * up)
         .opacity(up > 0 ? 1 : 0)
+    }
+
+    /// Sizes is Matboard's page in the gallery: a widget, dots for its sizes, and the Add Widget button.
+    private func sizes(u: CGFloat) -> some View {
+        VStack(spacing: 5 * u) {
+            Text("Matboard").font(.system(size: 7 * u, weight: .semibold))
+            MattedPhoto(palette: .sunset, mat: 0.1, corner: 0.2)
+                .frame(width: 46 * u, height: 46 * u)
+            HStack(spacing: 2 * u) {
+                ForEach(0..<3, id: \.self) { index in
+                    Circle()
+                        .fill(index == 0 ? Color.primary : Color.gray.opacity(0.5))
+                        .frame(width: 2 * u, height: 2 * u)
+                }
+            }
+            Spacer(minLength: 0)
+            Text("Add Widget")
+                .font(.system(size: 7 * u, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .frame(height: 14 * u)
+                .background(Color.blue.opacity(time > 5.35 && time < 5.6 ? 0.6 : 1), in: Capsule())
+        }
+        .padding(.top, 3 * u)
     }
 
     /// GalleryRow is one app in the widget gallery.
@@ -406,11 +484,13 @@ struct AddWidgetScene: View {
     /// Finger is the touch dot, moving between the steps and pressing at each one.
     private func finger(size: CGSize, u: CGFloat) -> some View {
         let empty = CGPoint(x: 50 * u, y: 36 * u)
-        let edit = CGPoint(x: 31 * u, y: 10 * u)
-        let add = CGPoint(x: 72 * u, y: 27 * u)
+        // The finger sits below the plus, so the still shows both.
+        let edit = steps == .edit ? CGPoint(x: 31 * u, y: 10 * u) : CGPoint(x: 19 * u, y: 16 * u)
+        let add = steps == .edit ? CGPoint(x: 72 * u, y: 27 * u) : edit
+        let done = CGPoint(x: 72 * u, y: size.height - 10 * u)
         let row = CGPoint(x: 80 * u, y: size.height * 0.38 + 28 * u)
         let points: [(Double, CGPoint)] = [(0, empty), (1.3, empty), (1.65, edit), (2.25, edit), (2.6, add),
-                                           (3.5, add), (3.85, row), (4.5, row)]
+                                           (3.5, add), (3.85, row), (4.7, row), (5.2, done), (5.8, done)]
         var spot = points[0].1
         for (index, point) in points.enumerated().dropFirst() where time >= points[index - 1].0 {
             let t = ramp(points[index - 1].0, point.0)
@@ -421,8 +501,9 @@ struct AddWidgetScene: View {
         }
         let pressing = (time > 0.25 && time < 1.0) || (time > 1.7 && time < 1.85)
             || (time > 2.7 && time < 2.85) || (time > 3.95 && time < 4.1)
+            || (time > 5.35 && time < 5.5)
         let hold = ramp(0.25, 1.0) * (time < 1.0 ? 1 : 0)
-        let visible = ramp(0.0, 0.2) * (1 - ramp(4.4, 4.6))
+        let visible = ramp(0.0, 0.2) * (1 - ramp(5.6, 5.8))
         return ZStack {
             Circle()
                 .stroke(.white.opacity(0.7), lineWidth: 0.8 * u)

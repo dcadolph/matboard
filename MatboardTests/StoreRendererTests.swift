@@ -187,10 +187,12 @@ final class IllustrationTests: XCTestCase {
             ("photo-stack", AnyView(PhotoStackArt())),
             ("edit-menu", AnyView(EditMenuArt())),
         ]
-        for (index, still) in AddWidgetSteps.stills.enumerated() {
-            views.append(("add-widget-\(index)", AnyView(AddWidgetScene(time: still.time))))
+        for (name, steps) in [("edit", AddWidgetSteps.edit), ("plus", .plus)] {
+            for (index, still) in steps.stills.enumerated() {
+                views.append(("add-widget-\(name)-\(index)", AnyView(AddWidgetScene(time: still.time, steps: steps))))
+            }
+            views.append(("add-widget-\(name)-end", AnyView(AddWidgetScene(time: 7.5, steps: steps))))
         }
-        views.append(("add-widget-end", AnyView(AddWidgetScene(time: 6.5))))
         let samples = ProcessInfo.processInfo.environment["MATBOARD_SAMPLES"]
         for (name, view) in views {
             let renderer = ImageRenderer(content: view.frame(width: 320, height: 300).background(Color.white))

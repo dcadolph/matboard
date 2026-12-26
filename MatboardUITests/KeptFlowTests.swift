@@ -279,4 +279,8 @@ enum TestSwitch {
     static let hideOne = "--hide-one"
     /// LockOne makes Photos stop returning the first photo of the first set.
     static let lockOne = "--lock-one"
+    /// PlusSteps shows the steps for adding a widget on iOS 17.
+    static let plusSteps = "--plus-steps"
+    /// NoWidgets makes the Home Screen count as having no widgets.
+    static let noWidgets = "--no-widgets"
 }

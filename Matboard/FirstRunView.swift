@@ -40,7 +40,7 @@ enum Card: Int, CaseIterable, Identifiable {
         case .access:
             return "Matboard needs to see your photos to fill its widgets. You can share all of them or only some. Your \(deviceName) will ask you next."
         case .addWidget:
-            return "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget, and choose Matboard. A new widget already shows your photos, so there's nothing else to set up."
+            return AddWidgetSteps.current.sentence + " A new widget already shows your photos, so there's nothing else to set up."
         case .makeItYours:
             return "Touch and hold a widget and tap Edit Widget to choose which photos it shows, its look, and how often it changes. Sets are for hand-picked photos, and you only need one if you want that."
         }

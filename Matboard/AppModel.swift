@@ -338,7 +338,8 @@ final class AppModel: ObservableObject {
             return
         }
         widgetsUnread = false
-        let mine = configurations.filter { $0.kind == WidgetKinds.photo }
+        let mine = TestSwitches.on(TestSwitches.noWidgets)
+            ? [] : configurations.filter { $0.kind == WidgetKinds.photo }
         if granted {
             saveAlbums()
         }
@@ -415,7 +416,6 @@ final class AppModel: ObservableObject {
             var updated = row
             (updated.status, updated.photoPath) = look(at: spec, start: row.start)
             updated.photos = photoCount(key)
-            updated.photoPath = photoPath(for: spec, start: row.start)
             return updated
         }
         usedBytes = store.bytes()
