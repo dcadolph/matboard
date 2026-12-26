@@ -471,7 +471,7 @@ extension SetEditorView {
         guard let saved = model.sets.first(where: { $0.id == set.id }) else {
             return !set.name.isEmpty || !set.items.isEmpty || set.isKept
         }
-        return saved.name != set.name || saved.items != set.items || saved.isKept != set.isKept
+        return set.differs(from: saved)
     }
 
     /// AccessSection is the card that says why Matboard cannot see the photos.

@@ -106,9 +106,20 @@ final class AppModel: ObservableObject {
     /// Watcher passes photo library changes in while the app runs.
     private var watcher: LibraryWatcher?
 
+    /// Identifying is the last lookup of cloud identifiers.
+    private(set) var identifying: Task<Void, Never>?
+    /// Identified holds the photos already looked up since launch, so each is tried once.
+    private var identified: Set<String> = []
+    /// CloudIDs looks up cloud identifiers by local identifier.
+    private let cloudIDs: @Sendable ([String]) -> [String: String]
+
     /// Init makes a model on the shared store unless another is given.
-    init(store: Store = .shared) {
+    init(
+        store: Store = .shared,
+        cloudIDs: @escaping @Sendable ([String]) -> [String: String] = { PhotoAccess.cloudIDs($0) }
+    ) {
         self.store = store
+        self.cloudIDs = cloudIDs
     }
 
     /// Granted reports whether the app can read any photos.
@@ -316,6 +327,7 @@ final class AppModel: ObservableObject {
         let metrics = deviceMetrics()
         try? store.saveDeviceMetrics(metrics)
         noteHidden()
+        recordCloudIDs()
         try? store.saveAccess(AccessState(granted: granted, limited: status == .limited))
         let configurations: [WidgetInfo]
         do {
@@ -499,6 +511,28 @@ final class AppModel: ObservableObject {
         _ = try? Library.look(Array(Set(sets.flatMap { $0.items.map(\.assetID) })), store: store)
     }
 
+    /// RecordCloudIDs looks up the cloud identifiers the saved photos still lack, once per launch, and
+    /// adds them to the sets saved by then. Nothing waits for it, and a photo without one is tried again
+    /// at the next launch. The old phone may be gone by the time a new one needs them.
+    private func recordCloudIDs() {
+        guard granted, let sets = try? store.sets() else { return }
+        let lacking = Set(sets.flatMap(\.items).filter { $0.cloudID == nil }.map(\.assetID)).subtracting(identified)
+        guard !lacking.isEmpty else { return }
+        identified.formUnion(lacking)
+        identifying = Task { [cloudIDs] in
+            let found = await Task.detached(priority: .utility) { cloudIDs(Array(lacking)) }.value
+                .filter { !$0.value.isEmpty }
+            guard !found.isEmpty else { return }
+            do {
+                try changeSets { sets in
+                    for index in sets.indices { sets[index].identify(found) }
+                }
+            } catch {
+                log.error("cloud identifiers not saved: \(String(describing: error), privacy: .public)")
+            }
+        }
+    }
+
     /// SaveSet adds or replaces a set and refreshes the widgets that use it, or throws. When the set
     /// cannot be written nothing changes. Made holds photos the editor copied. Copies the saved sets no
     /// longer use are deleted, and the refresh makes any still missing. Shown holds photos seen hidden
@@ -506,6 +540,8 @@ final class AppModel: ObservableObject {
     func saveSet(_ set: PhotoSet, made: Set<String> = [], shown: Set<String> = []) throws {
         var before = made
         try changeSets { sets in
+            var set = set
+            set.identify(PhotoSet.cloudIDs(sets))
             before.formUnion(PhotoSet.keptIDs(sets.filter { $0.id == set.id }))
             if let index = sets.firstIndex(where: { $0.id == set.id }) {
                 sets[index] = set
@@ -516,6 +552,7 @@ final class AppModel: ObservableObject {
         pruneSetPools(set)
         dropCopies(before.subtracting(PhotoSet.keptIDs([set])))
         if set.isKept, granted { keepMissing() }
+        recordCloudIDs()
         defer { refresh() }
         try store.showKept(shown.intersection(set.items.map(\.assetID)))
     }

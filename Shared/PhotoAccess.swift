@@ -49,6 +49,17 @@ enum PhotoAccess {
         readable ? PHAsset.fetchAssets(in: album, options: options) : PHFetchResult()
     }
 
+    /// CloudIDs returns the identifier each photo has on every device, by local identifier, and leaves
+    /// out photos that have none. It can be slow, so ask for many at once and never on the main thread.
+    static func cloudIDs(_ ids: [String]) -> [String: String] {
+        guard readable, !ids.isEmpty else { return [:] }
+        return PHPhotoLibrary.shared().cloudIdentifierMappings(forLocalIdentifiers: ids).compactMapValues { result in
+            guard let id = try? result.get() else { return nil }
+            if #available(iOS 18.2, *) { return id.archivalStringValue }
+            return id.stringValue
+        }
+    }
+
     /// Album returns the album with a local identifier.
     static func album(_ id: String) -> PHAssetCollection? {
         guard readable else { return nil }

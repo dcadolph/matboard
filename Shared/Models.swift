@@ -172,6 +172,9 @@ struct SetItem: Codable, Hashable, Sendable {
     var assetID: String
     /// Focus is the point the crop keeps in view, when the owner set one.
     var focus: FocusPoint?
+    /// CloudID names the photo on every device, where AssetID is good on this one only. It is nil until
+    /// Photos has given one.
+    var cloudID: String? = nil
 }
 
 /// PhotoSet is a named, hand-picked group of photos.
@@ -192,6 +195,26 @@ struct PhotoSet: Codable, Hashable, Identifiable, Sendable {
     /// KeptIDs returns the photos the Kept sets among sets need copies of.
     static func keptIDs(_ sets: [PhotoSet]) -> Set<String> {
         Set(sets.filter(\.isKept).flatMap { $0.items.map(\.assetID) })
+    }
+
+    /// CloudIDs returns the cloud identifiers saved in sets, by photo.
+    static func cloudIDs(_ sets: [PhotoSet]) -> [String: String] {
+        let known = sets.flatMap(\.items).compactMap { item in item.cloudID.map { (item.assetID, $0) } }
+        return Dictionary(known) { first, _ in first }
+    }
+
+    /// Identify gives each photo that has no cloud identifier the one in ids. It never replaces one.
+    mutating func identify(_ ids: [String: String]) {
+        for index in items.indices where items[index].cloudID == nil {
+            items[index].cloudID = ids[items[index].assetID]
+        }
+    }
+
+    /// Differs reports whether the owner changed anything since saved. Cloud identifiers do not count,
+    /// since Matboard adds them by itself.
+    func differs(from saved: PhotoSet) -> Bool {
+        func picked(_ set: PhotoSet) -> [SetItem] { set.items.map { SetItem(assetID: $0.assetID, focus: $0.focus) } }
+        return name != saved.name || isKept != saved.isKept || picked(self) != picked(saved)
     }
 }
 
