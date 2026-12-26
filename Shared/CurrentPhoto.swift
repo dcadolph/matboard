@@ -2,14 +2,13 @@ import Foundation
 
 /// CurrentPhoto works out which prepared photo a widget shows, for the widget and the app alike.
 enum CurrentPhoto {
-    /// Positions returns where the photos in play on date are in the pool: that day's for On This Day,
-    /// otherwise all of them.
+    /// Positions returns where the photos in play on date are in the pool: all of them, or for On This Day
+    /// that day's, or the nearest day's ahead that has any.
     static func positions(_ manifest: PoolManifest, on date: Date, calendar: Calendar) -> [Int] {
         let all = Array(manifest.items.indices)
         guard manifest.spec.source.kind == .onThisDay else { return all }
-        let day = OnThisDay.dayKey(date, calendar: calendar)
-        let today = all.filter { manifest.items[$0].dayKey == day }
-        return today.isEmpty ? all : today
+        let held = Dictionary(grouping: all) { manifest.items[$0].dayKey ?? "" }
+        return OnThisDay.window(from: date, calendar: calendar).lazy.compactMap { held[$0.key] }.first ?? []
     }
 
     /// Items returns the photos in play on date.

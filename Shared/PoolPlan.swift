@@ -55,6 +55,19 @@ enum PoolPlan {
         }
     }
 
+    /// Shares is how many places each day of the On This Day window gets, today first.
+    static let shares = [8, 6, 2, 2, 2, 2, 2]
+
+    /// Day is one day of the On This Day window and the photos it still has to offer.
+    struct Day: Equatable, Sendable {
+        /// Key is the month and day.
+        var key: String
+        /// Available counts the day's photos the pool does not have.
+        var available: Int
+        /// Unshown counts those of them not used yet.
+        var unshown: Int
+    }
+
     /// Shown is what a pool's widgets have shown: the last tick each photo came up, by position,
     /// and the positions on screen now.
     struct Shown: Equatable, Sendable {
@@ -114,12 +127,12 @@ enum PoolPlan {
     /// photos may be added. Stale holds the files to draw again. Days lists the On This Day window, today first, and is empty for
     /// other sources.
     static func tasks(
-        items: [PoolItem], goal: Goal, stale: Set<String>, shown: Shown, days: [String], room: Int, limit: Int
+        items: [PoolItem], goal: Goal, stale: Set<String>, shown: Shown, days: [Day], room: Int, limit: Int
     ) -> [Task] {
         guard limit > 0 else { return [] }
         let tasks = days.isEmpty
             ? plain(items: items, goal: goal, stale: stale, shown: shown, room: room)
-            : daily(items: items, goal: goal, stale: stale, days: days, room: room)
+            : daily(items: items, goal: goal, stale: stale, shown: shown, days: days, room: room)
         return Array(tasks.prefix(limit))
     }
 
@@ -138,31 +151,55 @@ enum PoolPlan {
         }
     }
 
-    /// Daily plans an On This Day pool. Each day in the window gets an equal share of the pool,
-    /// and days that have passed are dropped once the days ahead are filled.
-    private static func daily(items: [PoolItem], goal: Goal, stale: Set<String>, days: [String], room: Int) -> [Task] {
-        let perDay = max(1, cap / days.count)
-        var have: [String: Int] = [:]
-        for item in items {
-            if let day = item.dayKey { have[day, default: 0] += 1 }
-        }
-        var space = max(0, room)
-        func appends(for day: String) -> [Task] {
-            let count = min(space, max(0, perDay - (have[day] ?? 0)))
-            space -= count
-            return Array(repeating: .append(day: day), count: count)
+    /// Daily plans an On This Day pool. New photos take the places of days that have passed, and what is left
+    /// of those is dropped. Rolling swaps today's shown photos for others from today, while there are any not
+    /// shown yet.
+    private static func daily(
+        items: [PoolItem], goal: Goal, stale: Set<String>, shown: Shown, days: [Day], room: Int
+    ) -> [Task] {
+        let window = Set(days.map(\.key))
+        let passed = items.filter { !window.contains($0.dayKey ?? "") }.map(\.file)
+        func arrivals(_ limit: Int) -> [Task] {
+            let wanted = zip(days, needs(items: items, days: days)).flatMap { Array(repeating: $0.key, count: $1) }
+            let count = max(0, min(limit, room, cap - items.count + passed.count))
+            return wanted.prefix(count).enumerated().map { index, day in
+                index < passed.count ? .replace(file: passed[index], day: day) : .append(day: day)
+            }
         }
         switch goal {
         case .firstFill:
-            return days.first.map(appends) ?? []
+            return arrivals(firstFill - (items.count - passed.count))
         case .full:
-            let window = Set(days)
-            let expired = items.filter { !window.contains($0.dayKey ?? "") }
             let old = items.filter { window.contains($0.dayKey ?? "") && stale.contains($0.file) }
-            return old.map { .redraw(file: $0.file) } + days.flatMap(appends) + expired.map { .drop(file: $0.file) }
+            let new = arrivals(cap)
+            return old.map { .redraw(file: $0.file) } + new + passed.dropFirst(new.count).map { .drop(file: $0) }
         case .roll:
-            return []
+            guard let today = days.first else { return [] }
+            let used = items.indices.filter {
+                items[$0].dayKey == today.key && shown.last[$0] != nil && !shown.current.contains($0)
+            }
+            return oldestShownFirst(used, shown: shown).prefix(today.unshown).map {
+                .replace(file: items[$0].file, day: today.key)
+            }
         }
+    }
+
+    /// Needs returns how many new photos each day should get. A day takes its share. Places it cannot fill go
+    /// to the days after it in order, and then to the days before.
+    private static func needs(items: [PoolItem], days: [Day]) -> [Int] {
+        let have = days.map { day in items.filter { $0.dayKey == day.key }.count }
+        var need = days.indices.map { index in
+            min(days[index].available, max(0, (index < shares.count ? shares[index] : 0) - have[index]))
+        }
+        for index in days.indices where index < shares.count {
+            var spare = max(0, shares[index] - have[index] - need[index])
+            for other in Array(days.indices[(index + 1)...]) + Array(days.indices[..<index]) where spare > 0 {
+                let more = min(spare, days[other].available - need[other])
+                need[other] += more
+                spare -= more
+            }
+        }
+        return need
     }
 
     /// OldestShownFirst orders positions by when they last came up, oldest first, then the ones

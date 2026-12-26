@@ -7,6 +7,24 @@ enum OnThisDay {
     /// DaysAhead is how many days, starting today, one preparation covers.
     static let daysAhead = 7
 
+    /// Window returns the days one preparation covers, today first, with their keys.
+    static func window(from date: Date, calendar: Calendar) -> [(key: String, date: Date)] {
+        (0..<daysAhead).compactMap { ahead in
+            calendar.date(byAdding: .day, value: ahead, to: date).map { (dayKey($0, calendar: calendar), $0) }
+        }
+    }
+
+    /// Spread returns positions in years so that every year comes once before any comes again. Held counts
+    /// the photos already there from each year.
+    static func spread(_ years: [Int], held: [Int: Int]) -> [Int] {
+        var turns = held
+        let ranked = years.enumerated().map { position, year -> (turn: Int, position: Int) in
+            turns[year, default: 0] += 1
+            return (turns[year, default: 0], position)
+        }
+        return ranked.sorted { $0 < $1 }.map(\.position)
+    }
+
     /// DayKey returns the month and day of date, such as "06-04".
     static func dayKey(_ date: Date, calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.month, .day], from: date)

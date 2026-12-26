@@ -49,10 +49,13 @@ final class Preparer {
         let key = job.spec.key
         let manifest = try? store.manifest(key)
         let items = manifest?.items ?? []
+        let days = days(job.spec, items: items, now: now)
+        let window = Set(days.map(\.key))
+        let current = days.isEmpty ? items : items.filter { window.contains($0.dayKey ?? "") }
         let stale = goal == .full ? Library.stale(items, spec: job.spec, target: target(job), store: store) : []
         return PoolPlan.tasks(
             items: items, goal: goal, stale: stale, shown: shown(manifest, now: now),
-            days: days(job.spec, now: now), room: PoolPlan.room(items: items, freeTotal: freeTotal), limit: limit
+            days: days, room: PoolPlan.room(items: current, freeTotal: freeTotal), limit: limit
         )
     }
 
@@ -63,11 +66,17 @@ final class Preparer {
         return PoolPlan.lastShown(manifest, offset: offset, now: now, calendar: calendar)
     }
 
-    /// Days returns the On This Day window, today first, or nothing for other sources.
-    func days(_ spec: PoolSpec, now: Date) -> [String] {
+    /// Days returns the On This Day window, today first, with what each day has to offer beyond the pool's
+    /// items. It is empty for other sources.
+    private func days(_ spec: PoolSpec, items: [PoolItem], now: Date) -> [PoolPlan.Day] {
         guard spec.source.kind == .onThisDay else { return [] }
-        return (0..<OnThisDay.daysAhead).compactMap {
-            calendar.date(byAdding: .day, value: $0, to: now).map { OnThisDay.dayKey($0, calendar: calendar) }
+        let history = (try? store.history(spec.key)) ?? .empty
+        let exclude = Set(items.map(\.assetID))
+        return OnThisDay.window(from: now, calendar: calendar).map { key, date in
+            let photos = (try? Library.choose(
+                spec, count: .max, day: date, history: history, exclude: exclude, store: store, calendar: calendar
+            ))?.photos ?? []
+            return PoolPlan.Day(key: key, available: photos.count, unshown: photos.filter { !$0.again }.count)
         }
     }
 
@@ -163,19 +172,28 @@ final class Preparer {
         for task in tasks where task.needsNewPhoto {
             wanted[task.day ?? "", default: 0] += 1
         }
-        let window = Dictionary(uniqueKeysWithValues: (0..<OnThisDay.daysAhead).compactMap { ahead -> (String, Date)? in
-            guard let day = calendar.date(byAdding: .day, value: ahead, to: now) else { return nil }
-            return (OnThisDay.dayKey(day, calendar: calendar), day)
-        })
+        let window = Dictionary(uniqueKeysWithValues: OnThisDay.window(from: now, calendar: calendar).map { ($0.key, $0.date) })
         let history = (try? store.history(spec.key)) ?? .empty
-        let exclude = Set(((try? store.manifest(spec.key))?.items ?? []).map(\.assetID))
+        let items = (try? store.manifest(spec.key))?.items ?? []
+        let exclude = Set(items.map(\.assetID))
+        // Swapping one of a day's photos for another only makes sense for one not shown yet.
+        let rolling = Set(tasks.compactMap { task -> String? in
+            guard case .replace(let file, let day?) = task else { return nil }
+            return items.contains { $0.file == file && $0.dayKey == day } ? day : nil
+        })
         var choices: [String: Choices] = [:]
         for (day, count) in wanted {
             let date = day.isEmpty ? nil : window[day]
             if !day.isEmpty, date == nil { continue }
-            let (photos, forget) = try Library.choose(
-                spec, count: 2 * count, day: date, history: history, exclude: exclude, store: store, calendar: calendar
+            var held: [Int: Int] = [:]
+            for item in items where item.dayKey == day {
+                if let date = item.date { held[calendar.component(.year, from: date), default: 0] += 1 }
+            }
+            var (photos, forget) = try Library.choose(
+                spec, count: 2 * count, day: date, history: history, exclude: exclude, held: held, store: store,
+                calendar: calendar
             )
+            if rolling.contains(day) { photos.removeAll(where: \.again) }
             let fresh = photos.prefix(count).prefix { $0.fresh }
             choices[day] = ((fresh.reversed() + photos.dropFirst(fresh.count)).reversed(), forget)
         }

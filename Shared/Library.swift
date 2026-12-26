@@ -19,9 +19,11 @@ enum Library {
 
     /// Choose picks up to count photos for a pool, best first, and the used photos to forget if one that
     /// was used before is taken. Day limits the pick to one On This Day day. Exclude holds photos the pool
-    /// already has.
+    /// already has. A day's photos come one from each year before a second from any, counting the ones held,
+    /// by year.
     static func choose(
-        _ spec: PoolSpec, count: Int, day: Date?, history: History, exclude: Set<String>, store: Store, calendar: Calendar
+        _ spec: PoolSpec, count: Int, day: Date?, history: History, exclude: Set<String>, held: [Int: Int] = [:],
+        store: Store, calendar: Calendar
     ) throws -> (photos: [Chosen], forget: Set<String>) {
         guard count > 0 else { return ([], []) }
         let source: Candidates
@@ -43,7 +45,7 @@ enum Library {
         var rng = SystemRandomNumberGenerator()
         let result = Selection.pick(
             count: source.count,
-            limit: count,
+            limit: day == nil ? count : source.count,
             order: spec.order,
             shown: history.shown,
             id: { source.photo($0).id },
@@ -66,7 +68,15 @@ enum Library {
             }
             return Chosen(photo: photo, again: index >= result.renewed, fresh: fresh)
         }
-        return (photos, result.forget)
+        guard day != nil else { return (photos, result.forget) }
+        var years = held
+        let turns = [photos.prefix(result.renewed), photos.dropFirst(result.renewed)].flatMap { part -> [Chosen] in
+            let part = Array(part)
+            let taken = part.map { $0.photo.date.map { calendar.component(.year, from: $0) } ?? 0 }
+            defer { for year in taken { years[year, default: 0] += 1 } }
+            return OnThisDay.spread(taken, held: years).map { part[$0] }
+        }
+        return (Array(turns.prefix(count)), result.forget)
     }
 
     /// Fetch returns the source's photos, newest first.

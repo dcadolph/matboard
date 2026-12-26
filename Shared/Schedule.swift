@@ -85,14 +85,20 @@ enum Schedule {
         return mixer.next()
     }
 
-    /// Dates returns when the photo changes from now to the horizon, now first.
-    static func dates(from now: Date, rotation: Rotation, calendar: Calendar) -> [Date] {
-        var dates = [now]
+    /// Dates returns when the photo changes from now to the horizon, now first. The next change is always
+    /// there, however far off. Midnights adds the start of each day, when On This Day moves on.
+    static func dates(from now: Date, rotation: Rotation, midnights: Bool = false, calendar: Calendar) -> [Date] {
         let end = now.addingTimeInterval(horizon)
-        while let next = nextBoundary(after: dates[dates.count - 1], rotation: rotation, calendar: calendar), next <= end {
-            dates.append(next)
+        func times(_ next: (Date) -> Date?) -> [Date] {
+            var times: [Date] = []
+            while let time = next(times.last ?? now), times.isEmpty || time <= end { times.append(time) }
+            return times
         }
-        return dates
+        var dates = Set(times { nextBoundary(after: $0, rotation: rotation, calendar: calendar) })
+        if midnights {
+            dates.formUnion(times { nextBoundary(after: $0, rotation: .daily(hour: 0, minute: 0), calendar: calendar) })
+        }
+        return [now] + dates.sorted()
     }
 }
 

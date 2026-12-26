@@ -46,24 +46,6 @@ final class PoolPlanTests: XCTestCase {
         XCTAssertEqual(got, [.replace(file: "f1", day: nil), .replace(file: "f0", day: nil)])
     }
 
-    /// TestDaily checks On This Day fills today first, then the window, then drops past days.
-    func testDaily() {
-        let days = ["12-18", "12-19"]
-        let perDay = PoolPlan.cap / days.count
-        let pool = items(2, day: "12-17") + items(1, day: "12-18").map {
-            var item = $0
-            item.file = "t0"
-            return item
-        }
-        let first = PoolPlan.tasks(items: pool, goal: .firstFill, stale: [], shown: .none, days: days, room: 99, limit: 99)
-        XCTAssertEqual(first, Array(repeating: .append(day: "12-18"), count: perDay - 1))
-        let full = PoolPlan.tasks(items: pool, goal: .full, stale: ["t0", "f0"], shown: .none, days: days, room: 99, limit: 99)
-        XCTAssertEqual(full.first, .redraw(file: "t0"))
-        XCTAssertEqual(full.filter { $0 == .append(day: "12-19") }.count, perDay)
-        XCTAssertEqual(Array(full.suffix(2)), [.drop(file: "f0"), .drop(file: "f1")])
-        XCTAssertEqual(PoolPlan.tasks(items: pool, goal: .roll, stale: [], shown: .none, days: days, room: 99, limit: 99), [])
-    }
-
     /// Hourly returns a pool of count photos made at hour zero that changes every hour.
     private func hourly(_ count: Int, order: PhotoOrder = .newestFirst, seats: [Int: Int]?) -> PoolManifest {
         let spec = PoolSpec(

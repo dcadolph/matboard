@@ -41,6 +41,8 @@ struct PhotoProvider: AppIntentTimelineProvider {
     static let needsAccess = "Tap to choose photos"
     /// NoMatch is the message shown when no photo the widget may show matches its settings.
     static let noMatch = "No photos match this widget's settings"
+    /// NoneThisDay is the message for On This Day when no day of the window has photos.
+    static let noneThisDay = "No photos from around this day in earlier years."
     /// NeedsPrepare is the message shown when nothing else worked.
     static let needsPrepare = "Tap to get photos ready"
     /// Retry is how soon a widget showing a borrowed photo or the message tries again.
@@ -101,7 +103,11 @@ struct PhotoProvider: AppIntentTimelineProvider {
         }
         build.photos = manifest?.items.count ?? 0
         var outcome = QuickFill.Outcome.notReady
-        if manifest?.items.isEmpty ?? true, mayPrepare {
+        /// Empty reports whether a pool has nothing to show now. One with only passed days has nothing.
+        func empty(_ pool: PoolManifest?) -> Bool {
+            pool.map { CurrentPhoto.positions($0, on: now, calendar: calendar).isEmpty } ?? true
+        }
+        if empty(manifest), mayPrepare {
             let metrics = store.deviceMetrics() ?? DeviceMetrics(width: 393, height: 852, scale: 3, isPad: false)
             outcome = await QuickFill.fill(
                 spec, family: family, target: metrics.pixelSize(for: family), store: store, now: now, calendar: calendar
@@ -112,13 +118,13 @@ struct PhotoProvider: AppIntentTimelineProvider {
             }
         }
         let start = configuration.start ?? 0
-        if mayPrepare, let pool = manifest, !pool.items.isEmpty, pool.seats?[start] == nil {
+        if mayPrepare, let pool = manifest, !empty(pool), pool.seats?[start] == nil {
             manifest = (try? store.change(key, seating: [start], now: now, calendar: calendar) { _ in }) ?? pool
         }
-        guard let manifest, !manifest.items.isEmpty else {
+        guard let manifest, !empty(manifest) else {
             let readable = PhotoAccess.readable
             if outcome == .nothingMatches, readable {
-                return message(Self.noMatch, retry: true)
+                return message(spec.source.kind == .onThisDay ? Self.noneThisDay : Self.noMatch, retry: true)
             }
             if let borrowed = borrow(spec, configuration: configuration, family: family, store: store, now: now) {
                 build.shown = "borrowed"
@@ -129,7 +135,9 @@ struct PhotoProvider: AppIntentTimelineProvider {
         }
         let offset = (try? store.state(key))?.offset ?? 0
         let directory = store.poolDirectory(key)
-        let dates = Schedule.dates(from: now, rotation: spec.rotation, calendar: calendar)
+        let dates = Schedule.dates(
+            from: now, rotation: spec.rotation, midnights: spec.source.kind == .onThisDay, calendar: calendar
+        )
         let entries = dates.compactMap { date -> PhotoEntry? in
             guard let item = CurrentPhoto.item(manifest, start: start, offset: offset, now: date, calendar: calendar)
             else { return nil }
@@ -145,7 +153,7 @@ struct PhotoProvider: AppIntentTimelineProvider {
             return PhotoEntry(date: date, photo: content, message: "", link: nil)
         }
         build.shown = "pool"
-        let policy: TimelineReloadPolicy = spec.rotation == .manual ? .never : .atEnd
+        let policy: TimelineReloadPolicy = dates.count > 1 ? .atEnd : .never
         return (entries, policy)
     }
 

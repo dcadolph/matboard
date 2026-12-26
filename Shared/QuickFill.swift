@@ -50,14 +50,27 @@ enum QuickFill {
         case notReady
     }
 
-    /// Fill prepares up to PerCall photos into an empty pool and reports how it ended. Place names are left out, so photos with a place caption are marked for the
+    /// Fill prepares up to PerCall photos into an empty pool and reports how it ended. On This Day
+    /// takes them from the first day of the window that has any. Place names are left out, so photos with a place caption are marked for the
     /// app to draw again, and so are photos drawn from the smaller browsing copy. A browsing
     /// copy under FloorShare of the widget's short side is passed over for the next photo, unless
     /// none clears the floor, when the largest one is shown rather than nothing.
     static func fill(
-        _ spec: PoolSpec, family: Family, target: CGSize, store: Store, now: Date, calendar: Calendar
+        _ spec: PoolSpec, family: Family, target: CGSize, store: Store, now: Date, calendar: Calendar,
+        choose: ((Date?) throws -> (photos: [Chosen], forget: Set<String>))? = nil
     ) async -> Outcome {
         let key = spec.key
+        let choose = choose ?? { day in
+            try Library.choose(
+                spec, count: candidates, day: day, history: (try? store.history(key)) ?? .empty, exclude: [],
+                store: store, calendar: calendar
+            )
+        }
+        /// Empty reports whether the pool has nothing to show now. One with only passed days has nothing.
+        func empty() -> Bool {
+            guard let pool = try? store.manifest(key) else { return true }
+            return CurrentPhoto.positions(pool, on: now, calendar: calendar).isEmpty
+        }
         let started = Date()
         var run = Run(
             date: now, family: family, readable: true, photos: 0, startBytes: Memory.footprint(), peakBytes: 0,
@@ -75,27 +88,29 @@ enum QuickFill {
             run.result = "no library access in the widget: status \(status.rawValue)"
             return .notReady
         }
-        let day = spec.source.kind == .onThisDay ? now : nil
+        let days: [(key: String?, date: Date?)] = spec.source.kind == .onThisDay
+            ? OnThisDay.window(from: now, calendar: calendar).map { ($0.key, $0.date) } : [(nil, nil)]
+        var dayKey: String?
         var picks: [Chosen] = []
         var forget = Set<String>()
         do {
-            if (try? store.manifest(key))?.items.isEmpty ?? true {
-                (picks, forget) = try Library.choose(
-                    spec, count: candidates, day: day, history: (try? store.history(key)) ?? .empty, exclude: [],
-                    store: store, calendar: calendar
-                )
+            if empty() {
+                for day in days where picks.isEmpty {
+                    dayKey = day.key
+                    (picks, forget) = try choose(day.date)
+                }
             }
         } catch {
             run.result = "choose failed: \(error)"
             return .notReady
         }
         guard !picks.isEmpty else {
-            run.result = (try? store.manifest(key))?.items.isEmpty == false ? "filled elsewhere" : "no photos"
-            return (try? store.manifest(key))?.items.isEmpty == false ? .filled : .nothingMatches
+            let filled = !empty()
+            run.result = filled ? "filled elsewhere" : "no photos"
+            return filled ? .filled : .nothingMatches
         }
         let focus = Library.focusPoints(spec, store: store)
         let showsPlace = spec.look.caption.showsPlace
-        let dayKey = day.map { OnThisDay.dayKey($0, calendar: calendar) }
         let floor = Int((Double(min(target.width, target.height)) * floorShare).rounded(.up))
         var items: [PoolItem] = []
         var best: (photo: SourcePhoto, loaded: (image: CGImage, full: Bool))?
@@ -146,7 +161,7 @@ enum QuickFill {
             return .notReady
         }
         let saved = (try? store.withLock(key) { () -> Bool in
-            guard (try? store.manifest(key))?.items.isEmpty ?? true else { return false }
+            guard empty() else { return false }
             let offset = (try? store.state(key))?.offset ?? 0
             let startSlot = Schedule.slot(at: now, rotation: spec.rotation, calendar: calendar) + offset
             var history = (try? store.history(key)) ?? .empty

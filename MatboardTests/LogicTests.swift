@@ -411,7 +411,7 @@ final class CurrentPhotoTests: XCTestCase {
         )
         XCTAssertEqual(CurrentPhoto.items(manifest, on: at, calendar: calendar).map(\.assetID), ["today"])
         let none = date(2026, 6, 1)
-        XCTAssertEqual(CurrentPhoto.items(manifest, on: none, calendar: calendar).count, 2)
+        XCTAssertEqual(CurrentPhoto.items(manifest, on: none, calendar: calendar).count, 0)
         var library = manifest
         library.spec.source.kind = .library
         XCTAssertEqual(CurrentPhoto.items(library, on: at, calendar: calendar).count, 2)
