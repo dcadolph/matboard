@@ -94,7 +94,7 @@ struct PhotoProvider: AppIntentTimelineProvider {
         let key = spec.key
         var manifest = try? store.manifest(key)
         if mayPrepare, manifest?.items.isEmpty == false {
-            build.purged = Library.purgeGone(key, store: store)
+            build.purged = Library.purgeGone(key, store: store, now: now, calendar: calendar)
             if build.purged > 0 {
                 manifest = try? store.manifest(key)
             }
@@ -111,6 +111,10 @@ struct PhotoProvider: AppIntentTimelineProvider {
                 manifest = try? store.manifest(key)
             }
         }
+        let start = configuration.start ?? 0
+        if mayPrepare, let pool = manifest, !pool.items.isEmpty, pool.seats?[start] == nil {
+            manifest = (try? store.change(key, seating: [start], now: now, calendar: calendar) { _ in }) ?? pool
+        }
         guard let manifest, !manifest.items.isEmpty else {
             let readable = PhotoAccess.readable
             if outcome == .nothingMatches, readable {
@@ -123,32 +127,22 @@ struct PhotoProvider: AppIntentTimelineProvider {
             guard readable else { return message(Self.needsAccess) }
             return message(Self.needsPrepare, link: Links.prepare(poolKey: key), retry: true)
         }
-        let offset = ((try? store.state(key))?.offset ?? 0) + (configuration.start ?? 0)
+        let offset = (try? store.state(key))?.offset ?? 0
         let directory = store.poolDirectory(key)
-        func items(on date: Date) -> [PoolItem] {
-            CurrentPhoto.items(manifest, kind: spec.source.kind, on: date, calendar: calendar)
-        }
-        let scheduled = Schedule.timeline(
-            now: now,
-            rotation: spec.rotation,
-            count: { items(on: $0).count },
-            offset: offset,
-            startSlot: manifest.startSlot,
-            reshuffle: spec.order == .shuffle,
-            calendar: calendar
-        )
-        let entries = scheduled.map { slot -> PhotoEntry in
-            let item = items(on: slot.date)[slot.index]
+        let dates = Schedule.dates(from: now, rotation: spec.rotation, calendar: calendar)
+        let entries = dates.compactMap { date -> PhotoEntry? in
+            guard let item = CurrentPhoto.item(manifest, start: start, offset: offset, now: date, calendar: calendar)
+            else { return nil }
             let content = PhotoContent(
                 imagePath: directory.appendingPathComponent(item.file).path,
                 caption: caption(spec.look.caption, item: item, calendar: calendar),
                 assetID: item.assetID,
-                start: configuration.start ?? 0,
+                start: start,
                 poolKey: key,
                 showNext: configuration.showNext && family != .small,
                 fit: spec.look.fill == .fit && spec.look.mat == .bare
             )
-            return PhotoEntry(date: slot.date, photo: content, message: "", link: nil)
+            return PhotoEntry(date: date, photo: content, message: "", link: nil)
         }
         build.shown = "pool"
         let policy: TimelineReloadPolicy = spec.rotation == .manual ? .never : .atEnd
@@ -190,14 +184,15 @@ struct PhotoProvider: AppIntentTimelineProvider {
         }
         guard let best else { return nil }
         let calendar = Calendar.current
-        let offset = ((try? store.state(best.key))?.offset ?? 0) + (configuration.start ?? 0)
-        guard let item = CurrentPhoto.item(best, spec: best.spec, offset: offset, now: now, calendar: calendar)
+        let start = configuration.start ?? 0
+        let offset = (try? store.state(best.key))?.offset ?? 0
+        guard let item = CurrentPhoto.item(best, start: start, offset: offset, now: now, calendar: calendar)
         else { return nil }
         let content = PhotoContent(
             imagePath: store.poolDirectory(best.key).appendingPathComponent(item.file).path,
             caption: caption(spec.look.caption, item: item, calendar: calendar),
             assetID: item.assetID,
-            start: configuration.start ?? 0,
+            start: start,
             poolKey: best.key,
             showNext: false,
             fit: best.spec.look != spec.look || (spec.look.fill == .fit && spec.look.mat == .bare)

@@ -139,7 +139,9 @@ enum Library {
     /// prepared file, and returns how many it removed. It takes no photo for deleted when the library
     /// cannot be read, or when no photo resolves and the library shows no photos at all, so a library
     /// that is briefly unavailable never empties a pool. Photos with a kept copy stay unless hidden.
-    static func purgeGone(_ key: String, store: Store) -> Int {
+    static func purgeGone(
+        _ key: String, store: Store, now: Date = Date(), calendar: Calendar = .current
+    ) -> Int {
         guard let manifest = try? store.manifest(key), !manifest.items.isEmpty,
               let copies = try? copies(manifest.spec, store: store)
         else { return 0 }
@@ -153,16 +155,13 @@ enum Library {
             if !found.isEmpty || PhotoAccess.assets(probe).count > 0 { gone.formUnion(absent) }
         }
         guard !gone.isEmpty else { return 0 }
-        var removed: [String] = []
-        try? store.withLock(key) {
-            guard var current = try store.manifest(key) else { return }
-            removed = current.items.filter { gone.contains($0.assetID) }.map(\.file)
-            guard !removed.isEmpty else { return }
-            current.items.removeAll { gone.contains($0.assetID) }
-            try store.saveManifest(current)
+        var removed = 0
+        let saved = try? store.change(key, now: now, calendar: calendar) { pool in
+            removed = pool.items.count
+            pool.items.removeAll { gone.contains($0.assetID) }
+            removed -= pool.items.count
         }
-        removed.forEach { store.removeImage($0, key: key) }
-        return removed.count
+        return saved == nil ? 0 : removed
     }
 
     /// Asset returns the photo with a local identifier, or nil when it is gone or may not be read.

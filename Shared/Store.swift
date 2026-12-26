@@ -257,11 +257,40 @@ struct Store: Sendable {
         try load(WidgetState.self, "state/\(key).json") ?? WidgetState(offset: 0)
     }
 
-    /// Advance moves a pool's widgets on by one photo.
-    func advance(_ key: String) throws {
-        var current = try state(key)
-        current.offset += 1
-        try save(current, "state/\(key).json")
+    /// Advance moves a pool's widgets on by one photo, once the pool has written down what came up before.
+    func advance(_ key: String, now: Date = Date(), calendar: Calendar = .current) throws {
+        try withLock(key) {
+            var current = try state(key)
+            if let pool = try? manifest(key) {
+                try? saveManifest(pool.settled(offset: current.offset, now: now, calendar: calendar))
+            }
+            current.offset += 1
+            try save(current, "state/\(key).json")
+        }
+    }
+
+    /// Change is the one way to change a pool that exists. It holds the pool's lock while body edits the
+    /// pool, keeps every widget on its photo, gives starts without a seat one, saves, and deletes the images
+    /// the pool no longer lists. Create makes the pool when there is none, and without it nothing happens.
+    /// It returns the pool as saved.
+    @discardableResult
+    func change(
+        _ key: String, seating starts: [Int] = [], now: Date, calendar: Calendar, create: (() -> PoolManifest)? = nil,
+        _ body: (inout PoolManifest) throws -> Void
+    ) throws -> PoolManifest? {
+        try withLock(key) {
+            let saved = try manifest(key)
+            guard let before = saved ?? create?() else { return nil }
+            var after = before
+            try body(&after)
+            let offset = (try? state(key))?.offset ?? 0
+            after.rearrange(from: before, offset: offset, now: now, calendar: calendar)
+            after.seat(starts, offset: offset, now: now, calendar: calendar)
+            guard after != saved else { return after }
+            try saveManifest(after)
+            Set(before.items.map(\.file)).subtracting(after.items.map(\.file)).forEach { removeImage($0, key: key) }
+            return after
+        }
     }
 
     /// History returns what a pool has already used.

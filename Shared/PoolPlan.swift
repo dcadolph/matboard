@@ -80,30 +80,27 @@ enum PoolPlan {
         return sizes.max { $0.width * $0.height < $1.width * $1.height } ?? metrics.pixelSize(for: .small)
     }
 
-    /// LastShown works out which photos have come up and when, across every widget reading the
-    /// pool. Added holds the tick each position's photo took its place, and a showing before
-    /// that belonged to an earlier photo. Offset is the pool's own offset, and starts are the
-    /// widgets' hidden starts. Ticks are the pool's progress without any start.
-    static func lastShown(
-        added: [Int?], rotation: Rotation, startSlot: Int, offset: Int, starts: [Int], reshuffle: Bool, now: Date,
-        calendar: Calendar
-    ) -> Shown {
-        let count = added.count
-        guard count > 0 else { return .none }
-        let slot = Schedule.slot(at: now, rotation: rotation, calendar: calendar)
-        let tick = slot + offset - startSlot
+    /// LastShown works out which photos have come up and when, across every widget with a seat. It adds what
+    /// came up since the pool last wrote it down to what was written. An On This Day pool's photos change at
+    /// midnight, so there it looks back no further than today. Offset is the pool's own.
+    static func lastShown(_ manifest: PoolManifest, offset: Int, now: Date, calendar: Calendar) -> Shown {
+        let positions = CurrentPhoto.positions(manifest, on: now, calendar: calendar)
+        let ids = positions.map { manifest.items[$0].assetID }
         var shown = Shown.none
-        for start in starts {
-            let step = tick + start
-            guard step >= 0 else { continue }
-            var seen = Set<Int>()
-            for back in 0..<min(2 * count, step + 1) {
-                let position = Schedule.index(
-                    slot: slot - back, offset: offset + start, startSlot: startSlot, count: count, reshuffle: reshuffle
-                )
+        for (position, item) in manifest.items.enumerated() { shown.last[position] = item.shown }
+        guard !ids.isEmpty, let seats = manifest.seats else { return shown }
+        let tick = manifest.tick(at: now, offset: offset, calendar: calendar)
+        var reach = min(2 * ids.count, tick - (manifest.since ?? 0) + 1)
+        if manifest.spec.source.kind == .onThisDay {
+            let midnight = manifest.tick(at: calendar.startOfDay(for: now), offset: offset, calendar: calendar)
+            reach = min(reach, tick - midnight + 1)
+        }
+        for shift in Set(seats.values) {
+            for back in 0..<max(1, reach) {
+                let step = tick + shift - back
+                if back > 0, step < 0 { break }
+                let position = positions[Schedule.index(step: step, ids: ids, reshuffle: manifest.reshuffles)]
                 if back == 0 { shown.current.insert(position) }
-                guard seen.insert(position).inserted else { continue }
-                if let placed = added[position], tick - back < placed { continue }
                 shown.last[position] = max(shown.last[position] ?? Int.min, tick - back)
             }
         }

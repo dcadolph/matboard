@@ -1,15 +1,6 @@
 import Foundation
 
-/// ScheduledPhoto is one timeline entry: the time a photo appears and its index in the pool.
-struct ScheduledPhoto: Equatable, Sendable {
-    /// Date is when the photo appears.
-    var date: Date
-    /// Index is the photo's position in the pool's display order.
-    var index: Int
-}
-
-/// Schedule maps wall-clock time to pool positions. A photo's slot depends only on the clock,
-/// the rotation, and the Next offset, so the widget needs no running state and every photo is
+/// Schedule maps wall-clock time to rotation slots, and a widget's steps to photos. Every photo is
 /// shown once before any repeats.
 enum Schedule {
     /// Horizon is how far ahead one timeline reaches.
@@ -52,25 +43,30 @@ enum Schedule {
         }
     }
 
-    /// Index returns the pool position shown in slot. The first pass shows the pool in its
-    /// prepared order. When reshuffle is set, each later pass shows it in a new order, so a pool
-    /// the app has not refilled keeps changing instead of repeating the same sequence.
-    static func index(slot: Int, offset: Int, startSlot: Int, count: Int, reshuffle: Bool = false) -> Int {
-        guard count > 0 else { return 0 }
-        let step = slot + offset - startSlot
+    /// Split returns the pass a step is in and its position in that pass.
+    static func split(_ step: Int, count: Int) -> (cycle: Int, position: Int) {
         let position = ((step % count) + count) % count
-        let cycle = step >= 0 ? step / count : (step + 1) / count - 1
-        guard reshuffle, cycle > 0, count > 2 else { return position }
-        return passOrder(cycle: cycle, count: count)[position]
+        return ((step - position) / count, position)
     }
 
-    /// PassOrder returns the order of a later pass. The same cycle always yields the same order,
-    /// and a pass never starts with the photo the pass before it ended on.
-    static func passOrder(cycle: Int, count: Int) -> [Int] {
+    /// Index returns which of ids is shown at step, or zero when there are none.
+    static func index(step: Int, ids: [String], reshuffle: Bool) -> Int {
+        guard !ids.isEmpty else { return 0 }
+        let (cycle, position) = split(step, count: ids.count)
+        return pass(cycle, ids: ids, reshuffle: reshuffle)[position]
+    }
+
+    /// Pass returns the order of one pass through ids. The first pass keeps their prepared order. When
+    /// reshuffle is set each later pass has its own order, so a pool the app has not refilled keeps
+    /// changing. A photo's place in it comes from the photo alone, so the others stay in order when one is
+    /// added or removed. A pass never starts with the photo the pass before it ended on.
+    static func pass(_ cycle: Int, ids: [String], reshuffle: Bool) -> [Int] {
+        let prepared = Array(ids.indices)
+        guard reshuffle, cycle > 0, ids.count > 2 else { return prepared }
         func shuffled(_ number: Int) -> [Int] {
-            guard number > 0 else { return Array(0..<count) }
-            var rng = SplitMix64(state: UInt64(number) &* 0x9E37_79B9_7F4A_7C15)
-            return Array(0..<count).shuffled(using: &rng)
+            guard number > 0 else { return prepared }
+            let ranks = ids.map { rank($0, cycle: number) }
+            return prepared.sorted { (ranks[$0], ids[$0]) < (ranks[$1], ids[$1]) }
         }
         var order = shuffled(cycle)
         if order.first == shuffled(cycle - 1).last {
@@ -79,36 +75,24 @@ enum Schedule {
         return order
     }
 
-    /// Progress returns how many photos of the pool have come up since it was prepared.
-    static func progress(now: Date, rotation: Rotation, offset: Int, startSlot: Int, calendar: Calendar) -> Int {
-        slot(at: now, rotation: rotation, calendar: calendar) + offset - startSlot
+    /// Rank returns a number that places a photo in a pass, the same every time it is asked for.
+    private static func rank(_ id: String, cycle: Int) -> UInt64 {
+        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+        for byte in "\(cycle):\(id)".utf8 {
+            hash = (hash ^ UInt64(byte)) &* 0x0000_0100_0000_01B3
+        }
+        var mixer = SplitMix64(state: hash)
+        return mixer.next()
     }
 
-    /// Timeline returns the entries from now to the horizon. Manual rotation yields one entry.
-    static func timeline(
-        now: Date,
-        rotation: Rotation,
-        count: (Date) -> Int,
-        offset: Int,
-        startSlot: Int,
-        reshuffle: Bool = false,
-        calendar: Calendar
-    ) -> [ScheduledPhoto] {
-        func entry(at date: Date) -> ScheduledPhoto {
-            let current = slot(at: date, rotation: rotation, calendar: calendar)
-            let position = index(
-                slot: current, offset: offset, startSlot: startSlot, count: count(date), reshuffle: reshuffle
-            )
-            return ScheduledPhoto(date: date, index: position)
-        }
-        var entries = [entry(at: now)]
+    /// Dates returns when the photo changes from now to the horizon, now first.
+    static func dates(from now: Date, rotation: Rotation, calendar: Calendar) -> [Date] {
+        var dates = [now]
         let end = now.addingTimeInterval(horizon)
-        var cursor = now
-        while let next = nextBoundary(after: cursor, rotation: rotation, calendar: calendar), next <= end {
-            entries.append(entry(at: next))
-            cursor = next
+        while let next = nextBoundary(after: dates[dates.count - 1], rotation: rotation, calendar: calendar), next <= end {
+            dates.append(next)
         }
-        return entries
+        return dates
     }
 }
 

@@ -95,7 +95,7 @@ final class PreparerTests: XCTestCase {
         try await preparer.work(both, tasks: tasks, now: Date()) { _, _ in }
         let after = try XCTUnwrap(try preparer.store.manifest(small.spec.key))
         XCTAssertEqual(after.items.map(\.assetID), before.items.map(\.assetID))
-        XCTAssertEqual(after.items.map(\.added), before.items.map(\.added))
+        XCTAssertEqual(after.seats, before.seats)
         XCTAssertEqual(Set(after.items.map(\.stamp)), [PoolPlan.stamp(target: metrics.pixelSize(for: .large))])
         let files = try FileManager.default.contentsOfDirectory(atPath: preparer.store.poolDirectory(small.spec.key).path)
         XCTAssertEqual(files.count, after.items.count + 1)

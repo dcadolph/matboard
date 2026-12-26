@@ -110,7 +110,7 @@ enum QuickFill {
             items.append(PoolItem(
                 assetID: photo.id, file: file, date: photo.date, place: photo.place, dayKey: dayKey,
                 stamp: PoolPlan.stamp(target: target, quick: (showsPlace && photo.place == nil) || !loaded.full),
-                bytes: encoded.data.count, added: 0
+                bytes: encoded.data.count
             ))
             let side = min(loaded.image.width, loaded.image.height)
             run.smallestSide = run.smallestSide == 0 ? side : min(run.smallestSide, side)

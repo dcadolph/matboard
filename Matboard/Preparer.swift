@@ -47,20 +47,16 @@ final class Preparer {
         let manifest = try? store.manifest(key)
         let items = manifest?.items ?? []
         return PoolPlan.tasks(
-            items: items, goal: goal, stamp: PoolPlan.stamp(target: target(job)), shown: shown(job, manifest, now: now),
+            items: items, goal: goal, stamp: PoolPlan.stamp(target: target(job)), shown: shown(manifest, now: now),
             days: days(job.spec, now: now), room: PoolPlan.room(items: items, freeTotal: freeTotal), limit: limit
         )
     }
 
-    /// Shown works out what a job's widgets have shown from its pool.
-    func shown(_ job: PoolJob, _ manifest: PoolManifest?, now: Date) -> PoolPlan.Shown {
-        guard let manifest, job.spec.source.kind != .onThisDay else { return .none }
-        let offset = (try? store.state(job.spec.key))?.offset ?? 0
-        let starts = job.starts.isEmpty ? [0] : job.starts
-        return PoolPlan.lastShown(
-            added: manifest.items.map(\.added), rotation: job.spec.rotation, startSlot: manifest.startSlot,
-            offset: offset, starts: starts, reshuffle: job.spec.order == .shuffle, now: now, calendar: calendar
-        )
+    /// Shown works out what a pool's widgets have shown.
+    func shown(_ manifest: PoolManifest?, now: Date) -> PoolPlan.Shown {
+        guard let manifest else { return .none }
+        let offset = (try? store.state(manifest.key))?.offset ?? 0
+        return PoolPlan.lastShown(manifest, offset: offset, now: now, calendar: calendar)
     }
 
     /// Days returns the On This Day window, today first, or nothing for other sources.
@@ -94,9 +90,8 @@ final class Preparer {
             if Task.isCancelled { break }
             progress(done, tasks.count)
             done += 1
-            if case .drop(let file) = task {
-                try commit(task, item: nil, spec: spec, now: now)
-                store.removeImage(file, key: key)
+            if case .drop = task {
+                try commit(task, item: nil, job: job, now: now)
                 continue
             }
             let photo: SourcePhoto?
@@ -122,13 +117,13 @@ final class Preparer {
                 dayKey: task.day ?? (try? store.manifest(key))?.items.first { $0.assetID == photo.id }?.dayKey,
                 stamp: stamp, bytes: encoded.data.count
             )
-            try commit(task, item: item, spec: spec, now: now)
+            try commit(task, item: item, job: job, now: now)
         }
         progress(done, tasks.count)
         if spec.look.caption.showsPlace {
             try? store.savePlaces(places)
         }
-        try trim(job, now: now)
+        try trim(job, now: Date())
         return done
     }
 
@@ -160,74 +155,60 @@ final class Preparer {
         }
     }
 
-    /// Commit applies one finished task to the manifest under the pool lock. A photo whose slot
-    /// changed meanwhile is added at the end if there is room, and dropped otherwise. A new photo
-    /// records the tick it took its place, and a photo drawn again keeps the one it had.
-    private func commit(_ task: PoolPlan.Task, item: PoolItem?, spec: PoolSpec, now: Date) throws {
-        let key = spec.key
-        var discard: [String] = []
-        try store.withLock(key) {
-            var manifest = try store.manifest(key) ?? PoolManifest(
-                key: key, spec: spec, createdAt: now,
-                startSlot: Schedule.slot(at: now, rotation: spec.rotation, calendar: calendar)
-                    + ((try? store.state(key))?.offset ?? 0),
-                items: []
-            )
-            switch task {
-            case .drop(let file):
-                manifest.items.removeAll { $0.file == file }
-            case .append, .redraw, .replace:
-                guard var item else { return }
-                item.added = Schedule.progress(
-                    now: Date(), rotation: spec.rotation, offset: (try? store.state(key))?.offset ?? 0,
-                    startSlot: manifest.startSlot, calendar: calendar
-                )
-                let replacing: String? = {
-                    switch task {
-                    case .redraw(let file), .replace(let file, _): return file
-                    default: return nil
-                    }
-                }()
-                if let replacing, let index = manifest.items.firstIndex(where: { $0.file == replacing }) {
-                    let duplicate = manifest.items.enumerated().contains { $0.offset != index && $0.element.assetID == item.assetID }
-                    if duplicate {
-                        discard.append(item.file)
-                    } else {
-                        discard.append(manifest.items[index].file)
-                        if case .redraw = task { item.added = manifest.items[index].added }
-                        manifest.items[index] = item
-                    }
-                } else if manifest.items.contains(where: { $0.assetID == item.assetID }) || manifest.items.count >= PoolPlan.cap {
-                    discard.append(item.file)
-                } else {
-                    manifest.items.append(item)
+    /// Commit applies one finished task to the pool, and gives the job's widgets their seats. A photo whose
+    /// slot changed meanwhile is added at the end if there is room, and dropped otherwise. A photo on screen
+    /// is never swapped for another.
+    private func commit(_ task: PoolPlan.Task, item: PoolItem?, job: PoolJob, now: Date) throws {
+        let key = job.spec.key
+        // Work can run past the time a photo changes, so seats are worked out for this moment.
+        let moment = Date()
+        let saved = try store.change(
+            key, seating: job.starts, now: moment, calendar: calendar, create: { self.empty(job.spec, now: now) }
+        ) { pool in
+            if case .drop(let file) = task { pool.items.removeAll { $0.file == file } }
+            guard var item else { return }
+            var old: Int?
+            if case .redraw(let file) = task { old = pool.items.firstIndex { $0.file == file } }
+            if case .replace(let file, _) = task { old = pool.items.firstIndex { $0.file == file } }
+            let twin = pool.items.firstIndex { $0.assetID == item.assetID }
+            if let old {
+                guard twin == nil || twin == old else { return }
+                if case .redraw = task {
+                    item.shown = pool.items[old].shown
+                } else if shown(pool, now: moment).current.contains(old) {
+                    return
                 }
+                pool.items[old] = item
+            } else if twin == nil, pool.items.count < PoolPlan.cap {
+                pool.items.append(item)
             }
-            try store.saveManifest(manifest)
         }
-        discard.forEach { store.removeImage($0, key: key) }
+        if let item, saved?.items.contains(where: { $0.file == item.file }) != true {
+            store.removeImage(item.file, key: key)
+        }
+    }
+
+    /// Empty returns a pool with no photos whose first photo comes up at now.
+    private func empty(_ spec: PoolSpec, now: Date) -> PoolManifest {
+        let offset = (try? store.state(spec.key))?.offset ?? 0
+        let slot = Schedule.slot(at: now, rotation: spec.rotation, calendar: calendar)
+        return PoolManifest(key: spec.key, spec: spec, createdAt: now, startSlot: slot + offset, items: [])
     }
 
     /// SaveEmpty records that nothing matches a pool's settings, unless something already does.
     private func saveEmpty(_ spec: PoolSpec, now: Date) throws {
         try store.withLock(spec.key) {
             guard try store.manifest(spec.key) == nil else { return }
-            try store.saveManifest(PoolManifest(key: spec.key, spec: spec, createdAt: now, startSlot: 0, items: []))
+            try store.saveManifest(empty(spec, now: now))
         }
     }
 
     /// Trim drops photos shown longest ago until the pool fits under its byte cap.
     func trim(_ job: PoolJob, byteCap: Int = PoolPlan.poolBytesCap, now: Date) throws {
-        let key = job.spec.key
-        var dropped: [String] = []
-        try store.withLock(key) {
-            guard var manifest = try store.manifest(key) else { return }
-            dropped = PoolPlan.dropOrder(items: manifest.items, shown: shown(job, manifest, now: now), byteCap: byteCap)
-            guard !dropped.isEmpty else { return }
-            manifest.items.removeAll { dropped.contains($0.file) }
-            try store.saveManifest(manifest)
+        try store.change(job.spec.key, now: now, calendar: calendar) { pool in
+            let dropped = PoolPlan.dropOrder(items: pool.items, shown: shown(pool, now: now), byteCap: byteCap)
+            pool.items.removeAll { dropped.contains($0.file) }
         }
-        dropped.forEach { store.removeImage($0, key: key) }
     }
 
     /// PlaceName returns a short place name for a location, from the cache when it can.

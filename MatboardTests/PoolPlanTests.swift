@@ -66,25 +66,37 @@ final class PoolPlanTests: XCTestCase {
         XCTAssertEqual(PoolPlan.tasks(items: pool, goal: .roll, stamp: "s", shown: .none, days: days, room: 99, limit: 99), [])
     }
 
+    /// Hourly returns a pool of count photos made at hour zero that changes every hour.
+    private func hourly(_ count: Int, order: PhotoOrder = .newestFirst, seats: [Int: Int]?) -> PoolManifest {
+        let spec = PoolSpec(
+            source: Source(kind: .library, collectionID: ""),
+            filter: SourceFilter(includeLivePhotos: true, skipScreenshots: true, orientation: .all),
+            order: order, rotation: .interval(minutes: 60), look: .standard, shape: .square
+        )
+        return PoolManifest(
+            key: spec.key, spec: spec, createdAt: hour(0), startSlot: 0, items: items(count), seats: seats
+        )
+    }
+
+    /// Hour returns a moment just inside an hour.
+    private func hour(_ number: Int) -> Date { Date(timeIntervalSince1970: Double(number) * 3600 + 10) }
+
     /// TestLastShown checks which positions have come up and which is on screen.
     func testLastShown() {
         let calendar = Calendar(identifier: .gregorian)
-        let rotation = Rotation.interval(minutes: 60)
-        let now = Date(timeIntervalSince1970: 3600 * 1000 + 10)
-        let slot = Schedule.slot(at: now, rotation: rotation, calendar: calendar)
-        let none = [Int?](repeating: nil, count: 5)
-        let tests: [(starts: [Int], added: [Int?], wantLast: [Int: Int], wantCurrent: Set<Int>)] = [
-            ([0], none, [0: 0, 1: 1, 2: 2, 3: 3], [3]), // Test 0: Four slots into a pool of five.
-            ([0, 1], none, [0: 0, 1: 1, 2: 2, 3: 3, 4: 3], [3, 4]), // Test 1: Two widgets a step apart.
-            ([-10], none, [:], []), // Test 2: A start not reached yet.
-            ([0], [3, 0, 3, nil, nil], [1: 1, 3: 3], [3]), // Test 3: Photos swapped in after their slot came up.
-            ([0], [0, 1, 2, 3, 3], [0: 0, 1: 1, 2: 2, 3: 3], [3]), // Test 4: Photos added as their slot came up.
+        let tests: [(seats: [Int: Int]?, since: Int?, noted: [Int: Int], wantLast: [Int: Int], wantCurrent: Set<Int>)] = [
+            ([9: 0], nil, [:], [0: 0, 1: 1, 2: 2, 3: 3], [3]), // Test 0: Four hours into a pool of five.
+            ([9: 0, 8: 1], nil, [:], [0: 0, 1: 1, 2: 2, 3: 3, 4: 3], [3, 4]), // Test 1: Two widgets a step apart.
+            (nil, nil, [:], [:], []), // Test 2: No widget has a seat.
+            ([9: 0], 2, [:], [2: 2, 3: 3], [3]), // Test 3: Only what came up since it was last written down.
+            ([9: 0], 3, [0: 0, 3: 1], [0: 0, 3: 3], [3]), // Test 4: What was written down counts too.
+            ([9: 0], 7, [:], [3: 3], [3]), // Test 5: The clock went back.
         ]
         for (testNum, test) in tests.enumerated() {
-            let got = PoolPlan.lastShown(
-                added: test.added, rotation: rotation, startSlot: slot - 3, offset: 0, starts: test.starts,
-                reshuffle: false, now: now, calendar: calendar
-            )
+            var pool = hourly(5, seats: test.seats)
+            pool.since = test.since
+            for (position, tick) in test.noted { pool.items[position].shown = tick }
+            let got = PoolPlan.lastShown(pool, offset: 0, now: hour(3), calendar: calendar)
             XCTAssertEqual(got.last, test.wantLast, "test \(testNum)")
             XCTAssertEqual(got.current, test.wantCurrent, "test \(testNum)")
         }
@@ -94,18 +106,17 @@ final class PoolPlanTests: XCTestCase {
     /// photos were replaced, and rolls only the photos shown since.
     func testRollSettles() {
         let calendar = Calendar(identifier: .gregorian)
-        let rotation = Rotation.interval(minutes: 60)
-        var pool = items(PoolPlan.cap)
+        var pool = hourly(PoolPlan.cap, order: .shuffle, seats: [5: 0])
         func roll(at tick: Int) -> Int {
-            let shown = PoolPlan.lastShown(
-                added: pool.map(\.added), rotation: rotation, startSlot: 0, offset: 0, starts: [0], reshuffle: true,
-                now: Date(timeIntervalSince1970: Double(tick) * 3600 + 10), calendar: calendar
-            )
-            let tasks = PoolPlan.tasks(items: pool, goal: .roll, stamp: "s", shown: shown, days: [], room: 0, limit: 99)
+            let shown = PoolPlan.lastShown(pool, offset: 0, now: hour(tick), calendar: calendar)
+            let tasks = PoolPlan.tasks(items: pool.items, goal: .roll, stamp: "s", shown: shown, days: [], room: 0, limit: 99)
             for case .replace(let file, _) in tasks {
-                guard let index = pool.firstIndex(where: { $0.file == file }) else { continue }
-                pool[index].file += "n"
-                pool[index].added = tick
+                guard let index = pool.items.firstIndex(where: { $0.file == file }) else { continue }
+                let old = pool
+                pool.items[index].file += "n"
+                pool.items[index].assetID += "n"
+                pool.items[index].shown = nil
+                pool.rearrange(from: old, offset: 0, now: hour(tick), calendar: calendar)
             }
             return tasks.count
         }

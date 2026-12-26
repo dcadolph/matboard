@@ -78,7 +78,7 @@ final class ViewerPhoto: ObservableObject {
     /// photo hidden since, it shows the one the widget moves on to. It returns false when there is none.
     @discardableResult
     func open() -> Bool {
-        _ = Library.purgeGone(target.poolKey, store: store)
+        _ = Library.purgeGone(target.poolKey, store: store, now: now())
         guard let id = visible(target.assetID) ?? current().flatMap({ visible($0.assetID) }) else { return false }
         show(id)
         return true
@@ -88,8 +88,8 @@ final class ViewerPhoto: ObservableObject {
     func next() {
         guard canMove else { return }
         // The widget drops photos gone since before it picks one, so count without them here too.
-        _ = Library.purgeGone(target.poolKey, store: store)
-        try? store.advance(target.poolKey)
+        _ = Library.purgeGone(target.poolKey, store: store, now: now())
+        try? store.advance(target.poolKey, now: now())
         WidgetCenter.shared.reloadTimelines(ofKind: WidgetKinds.photo)
         guard let id = current().flatMap({ visible($0.assetID) }) else { return }
         show(id)
@@ -115,8 +115,8 @@ final class ViewerPhoto: ObservableObject {
     /// Current returns the photo the widget shows now.
     private func current() -> PoolItem? {
         guard let manifest = try? store.manifest(target.poolKey) else { return nil }
-        let offset = ((try? store.state(target.poolKey))?.offset ?? 0) + target.start
-        return CurrentPhoto.item(manifest, spec: manifest.spec, offset: offset, now: now(), calendar: .current)
+        let offset = (try? store.state(target.poolKey))?.offset ?? 0
+        return CurrentPhoto.item(manifest, start: target.start, offset: offset, now: now(), calendar: .current)
     }
 
     /// Show puts a photo on screen, with the widget's picture of it first, and loads the full one.
@@ -131,7 +131,7 @@ final class ViewerPhoto: ObservableObject {
         favorite = asset?.isFavorite ?? false
         inLibrary = asset != nil
         canMove = manifest.map {
-            CurrentPhoto.items($0, kind: $0.spec.source.kind, on: now(), calendar: .current)
+            CurrentPhoto.items($0, on: now(), calendar: .current)
                 .contains { $0.assetID != id }
         } ?? false
         waiting = asset != nil || (try? store.kept())?[id] != nil

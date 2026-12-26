@@ -254,13 +254,13 @@ struct PoolItem: Codable, Hashable, Sendable {
     var stamp: String
     /// Bytes is the image file's size.
     var bytes: Int
-    /// Added is the pool tick when the photo took its place, so showings of the photo it replaced
-    /// do not count as its own. It is nil for photos prepared before ticks were kept.
-    var added: Int? = nil
+    /// Shown is the pool's tick when the photo last came up, as far as was written down. It is nil for a
+    /// photo that had not come up by then.
+    var shown: Int? = nil
 }
 
 /// PoolManifest lists a pool's prepared photos.
-struct PoolManifest: Codable, Sendable {
+struct PoolManifest: Codable, Equatable, Sendable {
     /// Key is the pool key.
     var key: String
     /// Spec is the spec the pool was prepared from.
@@ -271,6 +271,11 @@ struct PoolManifest: Codable, Sendable {
     var startSlot: Int
     /// Items are the prepared photos in display order.
     var items: [PoolItem]
+    /// Seats holds each widget's own place, by its hidden start: how far it is ahead of the pool's tick. A
+    /// widget without one shows the photo at the tick itself.
+    var seats: [Int: Int]? = nil
+    /// Since is the tick when what had come up was last written into the photos. It is nil for none yet.
+    var since: Int? = nil
 }
 
 /// WidgetState is what a widget changes on its own, such as Next taps.

@@ -487,8 +487,8 @@ final class AppModel: ObservableObject {
     func photoPath(for spec: PoolSpec, start: Int) -> String? {
         _ = Library.purgeGone(spec.key, store: store)
         guard let manifest = try? store.manifest(spec.key) else { return nil }
-        let offset = ((try? store.state(spec.key))?.offset ?? 0) + start
-        guard let item = CurrentPhoto.item(manifest, spec: spec, offset: offset, now: Date(), calendar: .current)
+        let offset = (try? store.state(spec.key))?.offset ?? 0
+        guard let item = CurrentPhoto.item(manifest, start: start, offset: offset, now: Date(), calendar: .current)
         else { return nil }
         return store.poolDirectory(spec.key).appendingPathComponent(item.file).path
     }
@@ -691,15 +691,9 @@ final class AppModel: ObservableObject {
         let members = Set(set.items.map(\.assetID))
         for (key, manifest) in store.manifests() where manifest.spec.source.kind == .handPicked
             && manifest.spec.source.collectionID == set.id.uuidString {
-            var removed: [String] = []
-            try? store.withLock(key) {
-                guard var current = try store.manifest(key) else { return }
-                removed = current.items.filter { !members.contains($0.assetID) }.map(\.file)
-                guard !removed.isEmpty else { return }
-                current.items.removeAll { removed.contains($0.file) }
-                try store.saveManifest(current)
+            _ = try? store.change(key, now: Date(), calendar: .current) { pool in
+                pool.items.removeAll { !members.contains($0.assetID) }
             }
-            removed.forEach { store.removeImage($0, key: key) }
         }
     }
 

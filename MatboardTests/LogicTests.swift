@@ -43,79 +43,69 @@ final class ScheduleTests: XCTestCase {
         XCTAssertEqual(before, lateYesterday)
     }
 
-    /// TestIndexWraps checks positions wrap in both directions.
+    /// TestIndexWraps checks steps wrap in both directions.
     func testIndexWraps() {
-        let tests: [(slot: Int, offset: Int, start: Int, count: Int, want: Int)] = [
-            (10, 0, 10, 5, 0), // Test 0: The start slot shows the first item.
-            (14, 0, 10, 5, 4), // Test 1: Last item before wrapping.
-            (15, 0, 10, 5, 0), // Test 2: Wraps to the first item.
-            (10, 2, 10, 5, 2), // Test 3: Next taps move ahead.
-            (8, 0, 10, 5, 3), // Test 4: A slot before the start wraps backward.
-            (10, 0, 10, 0, 0), // Test 5: An empty pool returns zero.
+        let tests: [(step: Int, count: Int, want: Int)] = [
+            (0, 5, 0), // Test 0: The first step shows the first photo.
+            (4, 5, 4), // Test 1: Last photo before wrapping.
+            (5, 5, 0), // Test 2: Wraps to the first photo.
+            (-2, 5, 3), // Test 3: A step before the first wraps backward.
+            (-5, 5, 0), // Test 4: A whole pass before the first.
+            (3, 0, 0), // Test 5: No photos returns zero.
         ]
         for (testNum, test) in tests.enumerated() {
-            let got = Schedule.index(slot: test.slot, offset: test.offset, startSlot: test.start, count: test.count)
-            XCTAssertEqual(got, test.want, "test \(testNum)")
+            let ids = (0..<test.count).map { "p\($0)" }
+            XCTAssertEqual(Schedule.index(step: test.step, ids: ids, reshuffle: false), test.want, "test \(testNum)")
         }
     }
 
     /// TestReshuffle checks later passes show every photo once in a new order, with no photo
     /// shown twice in a row across a pass boundary.
     func testReshuffle() {
-        let count = 7
-        let passes = (0..<5).map { cycle in
-            (0..<count).map { Schedule.index(slot: cycle * count + $0, offset: 0, startSlot: 0, count: count, reshuffle: true) }
+        let ids = (0..<7).map { "p\($0)" }
+        let passes = (0..<40).map { cycle in
+            ids.indices.map { Schedule.index(step: cycle * ids.count + $0, ids: ids, reshuffle: true) }
         }
-        XCTAssertEqual(passes[0], Array(0..<count))
+        XCTAssertEqual(passes[0], Array(ids.indices))
         for (cycle, pass) in passes.enumerated() {
-            XCTAssertEqual(Set(pass), Set(0..<count), "pass \(cycle)")
+            XCTAssertEqual(Set(pass), Set(ids.indices), "pass \(cycle)")
             if cycle > 0 {
                 XCTAssertNotEqual(pass.first, passes[cycle - 1].last, "pass \(cycle)")
             }
         }
-        XCTAssertNotEqual(passes[1], passes[0])
-        XCTAssertEqual(Schedule.passOrder(cycle: 3, count: count), Schedule.passOrder(cycle: 3, count: count))
-        XCTAssertEqual(Schedule.index(slot: 9, offset: 0, startSlot: 0, count: count), 2)
-        XCTAssertEqual(Schedule.index(slot: 0, offset: 0, startSlot: 0, count: 1, reshuffle: true), 0)
+        XCTAssertGreaterThan(Set(passes).count, 35)
+        XCTAssertEqual(Schedule.index(step: 9, ids: ids, reshuffle: false), 2)
+        XCTAssertEqual(Schedule.index(step: 0, ids: ["a"], reshuffle: true), 0)
     }
 
-    /// TestTimelineQuarterHour checks a day of 15-minute entries shows each photo once in turn.
-    func testTimelineQuarterHour() {
-        let calendar = chicago()
-        let rotation = Rotation.interval(minutes: 15)
+    /// TestPassKeepsOrder checks the other photos stay in order when one leaves, apart from the two that
+    /// may trade places at the start of a pass.
+    func testPassKeepsOrder() {
+        let ids = (0..<12).map { "p\($0)" }
+        let fewer = ids.filter { $0 != "p5" }
+        for cycle in 1..<20 {
+            let all = Schedule.pass(cycle, ids: ids, reshuffle: true).map { ids[$0] }.filter { $0 != "p5" }
+            let left = Schedule.pass(cycle, ids: fewer, reshuffle: true).map { fewer[$0] }
+            XCTAssertEqual(Array(left.dropFirst(3)), Array(all.dropFirst(3)), "pass \(cycle)")
+        }
+    }
+
+    /// TestDatesQuarterHour checks a day of 15-minute changes.
+    func testDatesQuarterHour() {
         let now = Date(timeIntervalSince1970: 900 * 1000 + 60)
-        let start = Schedule.slot(at: now, rotation: rotation, calendar: calendar)
-        let entries = Schedule.timeline(
-            now: now, rotation: rotation, count: { _ in 96 }, offset: 0, startSlot: start, calendar: calendar
-        )
-        XCTAssertEqual(entries.count, 97)
-        XCTAssertEqual(entries.first?.date, now)
-        XCTAssertEqual(entries.map(\.index), Array(0..<96) + [0])
-        XCTAssertLessThanOrEqual(entries.last!.date.timeIntervalSince(now), Schedule.horizon)
+        let dates = Schedule.dates(from: now, rotation: .interval(minutes: 15), calendar: chicago())
+        XCTAssertEqual(dates.count, 97)
+        XCTAssertEqual(dates.first, now)
+        XCTAssertEqual(dates[1], Date(timeIntervalSince1970: 900 * 1001))
+        XCTAssertLessThanOrEqual(dates.last!.timeIntervalSince(now), Schedule.horizon)
     }
 
-    /// TestTimelineDailyAndManual checks daily yields the next change and manual yields one entry.
-    func testTimelineDailyAndManual() {
-        let calendar = chicago()
+    /// TestDatesDailyAndManual checks daily yields the next change and manual yields only now.
+    func testDatesDailyAndManual() {
         let now = date(2026, 12, 17, 12, 0)
-        let daily = Schedule.timeline(
-            now: now, rotation: .daily(hour: 7, minute: 0), count: { _ in 3 }, offset: 0, startSlot: 0,
-            calendar: calendar
-        )
-        XCTAssertEqual(daily.map(\.date), [now, date(2026, 12, 18, 7, 0)])
-        let manual = Schedule.timeline(
-            now: now, rotation: .manual, count: { _ in 3 }, offset: 4, startSlot: 0, calendar: calendar
-        )
-        XCTAssertEqual(manual, [ScheduledPhoto(date: now, index: 1)])
-    }
-
-    /// TestProgress checks progress counts slots and Next taps since preparation.
-    func testProgress() {
-        let calendar = chicago()
-        let rotation = Rotation.interval(minutes: 60)
-        let now = Date(timeIntervalSince1970: 3600 * 50)
-        let got = Schedule.progress(now: now, rotation: rotation, offset: 3, startSlot: 45, calendar: calendar)
-        XCTAssertEqual(got, 8)
+        let daily = Schedule.dates(from: now, rotation: .daily(hour: 7, minute: 0), calendar: chicago())
+        XCTAssertEqual(daily, [now, date(2026, 12, 18, 7, 0)])
+        XCTAssertEqual(Schedule.dates(from: now, rotation: .manual, calendar: chicago()), [now])
     }
 }
 
@@ -381,28 +371,32 @@ final class EditorChoiceTests: XCTestCase {
 }
 
 final class CurrentPhotoTests: XCTestCase {
-    /// TestMatchesWidgetTimeline checks the app's current photo is the widget's first entry.
-    func testMatchesWidgetTimeline() {
-        let calendar = chicago()
+    /// TestSeatAndOffset checks a widget's photo comes from the time, the Next taps, and its own seat.
+    func testSeatAndOffset() {
         let items = (0..<7).map { PoolItem(assetID: "a\($0)", file: "f\($0).jpg", date: nil, place: nil, dayKey: nil, stamp: "", bytes: 0) }
-        let tests: [(order: PhotoOrder, offset: Int, at: Date)] = [
-            (.shuffle, 0, date(2026, 12, 18, 9, 5)), // Test 0: Shuffle, no offset.
-            (.shuffle, 4_321, date(2026, 12, 18, 23, 59)), // Test 1: Shuffle with a hidden start.
-            (.newestFirst, 3, date(2027, 1, 1, 0, 0)), // Test 2: Fixed order across a year.
+        let tests: [(start: Int, offset: Int, hours: Double, want: String)] = [
+            (0, 0, 0, "a0"), // Test 0: The first photo when the pool is made.
+            (0, 0, 9, "a2"), // Test 1: Nine hours on, into the second pass.
+            (0, 3, 0, "a3"), // Test 2: Three Next taps.
+            (4_321, 0, 0, "a5"), // Test 3: A widget with a seat.
+            (4_321, 1, 2, "a1"), // Test 4: A seat, a tap, and two hours.
+            (99, 0, 1, "a1"), // Test 5: A widget without a seat.
         ]
+        let at = Date(timeIntervalSince1970: 3600 * 11)
+        let spec = PoolSpec(
+            source: Source(kind: .library, collectionID: ""),
+            filter: SourceFilter(includeLivePhotos: true, skipScreenshots: true, orientation: .all),
+            order: .newestFirst, rotation: .interval(minutes: 60), look: .standard, shape: .square
+        )
+        let manifest = PoolManifest(
+            key: spec.key, spec: spec, createdAt: at, startSlot: 11, items: items, seats: [4_321: 5]
+        )
         for (testNum, test) in tests.enumerated() {
-            let spec = PoolSpec(
-                source: Source(kind: .library, collectionID: ""),
-                filter: SourceFilter(includeLivePhotos: true, skipScreenshots: true, orientation: .all),
-                order: test.order, rotation: .interval(minutes: 60), look: .standard, shape: .square
+            let got = CurrentPhoto.item(
+                manifest, start: test.start, offset: test.offset, now: at.addingTimeInterval(test.hours * 3600),
+                calendar: chicago()
             )
-            let manifest = PoolManifest(key: spec.key, spec: spec, createdAt: test.at, startSlot: 11, items: items)
-            let got = CurrentPhoto.item(manifest, spec: spec, offset: test.offset, now: test.at, calendar: calendar)
-            let first = Schedule.timeline(
-                now: test.at, rotation: spec.rotation, count: { _ in items.count }, offset: test.offset,
-                startSlot: 11, reshuffle: test.order == .shuffle, calendar: calendar
-            )[0]
-            XCTAssertEqual(got, items[first.index], "test \(testNum)")
+            XCTAssertEqual(got?.assetID, test.want, "test \(testNum)")
         }
     }
 
@@ -423,10 +417,12 @@ final class CurrentPhotoTests: XCTestCase {
             ),
             createdAt: at, startSlot: 0, items: items
         )
-        XCTAssertEqual(CurrentPhoto.items(manifest, kind: .onThisDay, on: at, calendar: calendar).map(\.assetID), ["today"])
-        XCTAssertEqual(CurrentPhoto.items(manifest, kind: .library, on: at, calendar: calendar).count, 2)
+        XCTAssertEqual(CurrentPhoto.items(manifest, on: at, calendar: calendar).map(\.assetID), ["today"])
         let none = date(2026, 6, 1)
-        XCTAssertEqual(CurrentPhoto.items(manifest, kind: .onThisDay, on: none, calendar: calendar).count, 2)
+        XCTAssertEqual(CurrentPhoto.items(manifest, on: none, calendar: calendar).count, 2)
+        var library = manifest
+        library.spec.source.kind = .library
+        XCTAssertEqual(CurrentPhoto.items(library, on: at, calendar: calendar).count, 2)
     }
 }
 

@@ -41,7 +41,7 @@ final class ViewerTests: XCTestCase {
                 dayKey: days.indices.contains(index) ? days[index] : nil, stamp: "", bytes: data.count
             ))
         }
-        let manifest = PoolManifest(key: spec.key, spec: spec, createdAt: now, startSlot: slot, items: items)
+        let manifest = PoolManifest(key: spec.key, spec: spec, createdAt: now, startSlot: slot, items: items, seats: [0: 0, 3: 3])
         try store.saveManifest(manifest)
         return (store, manifest)
     }
@@ -156,7 +156,7 @@ final class ViewerTests: XCTestCase {
             let (store, manifest) = try pool(["a", "b", "c", "d", "e"], order: .shuffle)
             func widget() throws -> String? {
                 CurrentPhoto.item(
-                    manifest, spec: manifest.spec, offset: try store.state(manifest.key).offset + start, now: now,
+                    manifest, start: start, offset: try store.state(manifest.key).offset, now: now,
                     calendar: .current
                 )?.assetID
             }

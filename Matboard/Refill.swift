@@ -86,7 +86,7 @@ final class Refill {
         return jobs
     }
 
-    /// Pass first drops photos gone from the library, then prepares pools in order: first fill,
+    /// Pass first gives every widget its seat and drops photos gone from the library, then prepares pools in order: first fill,
     /// full, then roll. Priority goes first within
     /// each step. Budget caps the photos prepared, for background refresh. It returns how many
     /// tasks it finished.
@@ -97,8 +97,11 @@ final class Refill {
         let store = preparer.store
         var left = budget ?? Int.max
         var finished = 0
-        for key in jobs.keys where Library.purgeGone(key, store: store) > 0 {
-            poolChanged(key)
+        for (key, job) in jobs {
+            _ = try? store.change(key, seating: job.starts, now: Date(), calendar: preparer.calendar) { pool in
+                pool.seats = pool.seats?.filter { job.starts.contains($0.key) }
+            }
+            if Library.purgeGone(key, store: store) > 0 { poolChanged(key) }
         }
         let counts = jobs.mapValues { (try? store.manifest($0.spec.key))?.items.count ?? 0 }
         let ordered = jobs.values.sorted { left, right in
