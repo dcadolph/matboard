@@ -200,6 +200,29 @@ final class ChoosingTests: XCTestCase {
         }
     }
 
+    /// TestFocusMoved checks moving a photo's focus point draws that photo again and no other, and only when
+    /// the look crops.
+    func testFocusMoved() async throws {
+        let store = try makeStore([1, 2, 3])
+        for mat in [Mat.bare, .blurred] {
+            var job = job()
+            job.spec.look.mat = mat
+            var set = try XCTUnwrap(try store.sets().first)
+            for index in set.items.indices { set.items[index].focus = nil }
+            try store.saveSets([set])
+            try await run(store, job, .full)
+            let before = try XCTUnwrap(try store.manifest(job.spec.key))
+            set.items[1].focus = FocusPoint(x: 0.1, y: 0.9)
+            try store.saveSets([set])
+            let done = try await run(store, job, .full)
+            XCTAssertEqual(done, mat == .bare ? 1 : 0, "\(mat)")
+            let after = try XCTUnwrap(try store.manifest(job.spec.key))
+            XCTAssertEqual(after.items.map(\.assetID), before.items.map(\.assetID), "\(mat)")
+            let changed = zip(before.items, after.items).filter { $0.file != $1.file }.map(\.0.assetID)
+            XCTAssertEqual(changed, mat == .bare ? ["p2"] : [], "\(mat)")
+        }
+    }
+
     /// TestQuickFillUses checks the widget's own fill uses up only the photos it put in the pool.
     func testQuickFillUses() async throws {
         let store = try makeStore(Array(1...9)), job = job()

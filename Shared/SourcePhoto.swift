@@ -44,6 +44,13 @@ enum SourcePhoto {
         return photo.place
     }
 
+    /// Edited is when the photo last changed in the library. A kept copy has none, since it keeps the
+    /// picture as it was.
+    var edited: Date? {
+        guard case .asset(let asset) = self else { return nil }
+        return asset.modificationDate
+    }
+
     /// Width is the photo's width in pixels.
     var width: Int {
         switch self {
@@ -141,6 +148,30 @@ extension Library {
         guard let copies = try? copies(spec, store: store) else { return nil }
         if let copy = copies[id] { return .kept(copy) }
         return asset(id).flatMap { isHidden($0) ? nil : .asset($0) }
+    }
+
+    /// Stamp names how a photo is drawn for a pool now.
+    static func stamp(
+        _ photo: SourcePhoto, look: Look, target: CGSize, focus: [String: FocusPoint], quick: Bool = false
+    ) -> String {
+        PoolPlan.stamp(
+            target: target, focus: look.crops ? focus[photo.id] : nil, edited: photo.edited, quick: quick
+        )
+    }
+
+    /// Stale returns the files of a pool's photos to draw again: the drawing, the size, the focus point, or
+    /// the photo itself has changed since. A photo that cannot be found is left as it is.
+    static func stale(_ items: [PoolItem], spec: PoolSpec, target: CGSize, store: Store) -> Set<String> {
+        guard !items.isEmpty, let copies = try? copies(spec, store: store) else { return [] }
+        var photos = copies.mapValues { SourcePhoto.kept($0) }
+        PhotoAccess.assets(ids: items.map(\.assetID).filter { copies[$0] == nil }).enumerateObjects { asset, _, _ in
+            if !isHidden(asset) { photos[asset.localIdentifier] = .asset(asset) }
+        }
+        let focus = focusPoints(spec, store: store)
+        return Set(items.filter { item in
+            guard let photo = photos[item.assetID] else { return false }
+            return item.stamp != stamp(photo, look: spec.look, target: target, focus: focus)
+        }.map(\.file))
     }
 
     /// Load reads a photo at a size that covers target, from iCloud when needed.

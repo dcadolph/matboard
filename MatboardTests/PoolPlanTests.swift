@@ -22,7 +22,7 @@ final class PoolPlanTests: XCTestCase {
         ]
         for (testNum, test) in tests.enumerated() {
             let got = PoolPlan.tasks(
-                items: items(test.have), goal: .firstFill, stamp: "s", shown: .none, days: [], room: test.room, limit: 99
+                items: items(test.have), goal: .firstFill, stale: [], shown: .none, days: [], room: test.room, limit: 99
             )
             XCTAssertEqual(got, Array(repeating: .append(day: nil), count: test.want), "test \(testNum)")
         }
@@ -30,21 +30,19 @@ final class PoolPlanTests: XCTestCase {
 
     /// TestFull checks stale photos are drawn again, shown longest ago first, then the pool fills.
     func testFull() {
-        var pool = items(4, stamp: "new")
-        pool[1].stamp = "old"
-        pool[3].stamp = "old"
+        let pool = items(4)
         let shown = PoolPlan.Shown(last: [1: 9, 3: 2], current: [1])
-        let got = PoolPlan.tasks(items: pool, goal: .full, stamp: "new", shown: shown, days: [], room: 99, limit: 99)
+        let got = PoolPlan.tasks(items: pool, goal: .full, stale: ["f1", "f3"], shown: shown, days: [], room: 99, limit: 99)
         XCTAssertEqual(Array(got.prefix(2)), [.redraw(file: "f3"), .redraw(file: "f1")])
         XCTAssertEqual(got.count, 2 + PoolPlan.cap - 4)
-        let limited = PoolPlan.tasks(items: pool, goal: .full, stamp: "new", shown: shown, days: [], room: 99, limit: 3)
+        let limited = PoolPlan.tasks(items: pool, goal: .full, stale: ["f1", "f3"], shown: shown, days: [], room: 99, limit: 3)
         XCTAssertEqual(limited, [.redraw(file: "f3"), .redraw(file: "f1"), .append(day: nil)])
     }
 
     /// TestRoll checks shown photos are replaced oldest first, never the one on screen.
     func testRoll() {
         let shown = PoolPlan.Shown(last: [0: 5, 1: 3, 2: 7], current: [2])
-        let got = PoolPlan.tasks(items: items(4), goal: .roll, stamp: "s", shown: shown, days: [], room: 0, limit: 99)
+        let got = PoolPlan.tasks(items: items(4), goal: .roll, stale: [], shown: shown, days: [], room: 0, limit: 99)
         XCTAssertEqual(got, [.replace(file: "f1", day: nil), .replace(file: "f0", day: nil)])
     }
 
@@ -52,18 +50,18 @@ final class PoolPlanTests: XCTestCase {
     func testDaily() {
         let days = ["12-18", "12-19"]
         let perDay = PoolPlan.cap / days.count
-        let pool = items(2, day: "12-17") + items(1, stamp: "old", day: "12-18").map {
+        let pool = items(2, day: "12-17") + items(1, day: "12-18").map {
             var item = $0
             item.file = "t0"
             return item
         }
-        let first = PoolPlan.tasks(items: pool, goal: .firstFill, stamp: "s", shown: .none, days: days, room: 99, limit: 99)
+        let first = PoolPlan.tasks(items: pool, goal: .firstFill, stale: [], shown: .none, days: days, room: 99, limit: 99)
         XCTAssertEqual(first, Array(repeating: .append(day: "12-18"), count: perDay - 1))
-        let full = PoolPlan.tasks(items: pool, goal: .full, stamp: "s", shown: .none, days: days, room: 99, limit: 99)
+        let full = PoolPlan.tasks(items: pool, goal: .full, stale: ["t0", "f0"], shown: .none, days: days, room: 99, limit: 99)
         XCTAssertEqual(full.first, .redraw(file: "t0"))
         XCTAssertEqual(full.filter { $0 == .append(day: "12-19") }.count, perDay)
         XCTAssertEqual(Array(full.suffix(2)), [.drop(file: "f0"), .drop(file: "f1")])
-        XCTAssertEqual(PoolPlan.tasks(items: pool, goal: .roll, stamp: "s", shown: .none, days: days, room: 99, limit: 99), [])
+        XCTAssertEqual(PoolPlan.tasks(items: pool, goal: .roll, stale: [], shown: .none, days: days, room: 99, limit: 99), [])
     }
 
     /// Hourly returns a pool of count photos made at hour zero that changes every hour.
@@ -109,7 +107,7 @@ final class PoolPlanTests: XCTestCase {
         var pool = hourly(PoolPlan.cap, order: .shuffle, seats: [5: 0])
         func roll(at tick: Int) -> Int {
             let shown = PoolPlan.lastShown(pool, offset: 0, now: hour(tick), calendar: calendar)
-            let tasks = PoolPlan.tasks(items: pool.items, goal: .roll, stamp: "s", shown: shown, days: [], room: 0, limit: 99)
+            let tasks = PoolPlan.tasks(items: pool.items, goal: .roll, stale: [], shown: shown, days: [], room: 0, limit: 99)
             for case .replace(let file, _) in tasks {
                 guard let index = pool.items.firstIndex(where: { $0.file == file }) else { continue }
                 let old = pool
@@ -166,6 +164,13 @@ final class PoolPlanTests: XCTestCase {
         XCTAssertEqual(PoolPlan.target(families: [.small], metrics: metrics), small)
         XCTAssertNotEqual(PoolPlan.stamp(target: small), PoolPlan.stamp(target: large))
         XCTAssertNotEqual(PoolPlan.stamp(target: small), PoolPlan.stamp(target: small, quick: true))
+        let point = FocusPoint(x: 0.5, y: 0.25), edited = Date(timeIntervalSince1970: 100.4)
+        XCTAssertNotEqual(PoolPlan.stamp(target: small), PoolPlan.stamp(target: small, focus: point))
+        XCTAssertNotEqual(PoolPlan.stamp(target: small), PoolPlan.stamp(target: small, edited: edited))
+        XCTAssertEqual(
+            PoolPlan.stamp(target: small, edited: edited),
+            PoolPlan.stamp(target: small, edited: Date(timeIntervalSince1970: 100.9))
+        )
     }
 
     /// TestJobs checks widgets of one shape and look share a pool.

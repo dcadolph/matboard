@@ -92,6 +92,9 @@ struct Look: Codable, Hashable, Sendable {
     /// Caption is the text drawn over the photo.
     var caption: CaptionMode
 
+    /// Crops reports whether the photo is cut to the widget's shape, so its focus point matters.
+    var crops: Bool { fill == .fill && mat != .blurred }
+
     /// Standard is the look a new widget or preset starts with.
     static let standard = Look(fill: .fill, mat: .bare, filter: .original, caption: .off)
 }

@@ -67,11 +67,14 @@ enum PoolPlan {
         static let none = Shown(last: [:], current: [])
     }
 
-    /// Stamp names how a photo was drawn: the drawing version and the pixel size. Quick marks a
-    /// photo the widget prepared without place names, so the app draws it again.
-    static func stamp(target: CGSize, quick: Bool = false) -> String {
-        let base = "r\(PoolSpec.renderVersion)-\(Int(target.width))x\(Int(target.height))"
-        return quick ? base + "-q" : base
+    /// Stamp names how a photo was drawn: the drawing version, the pixel size, the focus point the crop kept
+    /// in view, and when the photo itself was last edited. Quick marks a photo that still has to be drawn
+    /// again.
+    static func stamp(target: CGSize, focus: FocusPoint? = nil, edited: Date? = nil, quick: Bool = false) -> String {
+        var stamp = "r\(PoolSpec.renderVersion)-\(Int(target.width))x\(Int(target.height))"
+        if let focus { stamp += String(format: "-f%.4f,%.4f", focus.x, focus.y) }
+        if let edited { stamp += "-e\(Int(edited.timeIntervalSince1970.rounded(.down)))" }
+        return quick ? stamp + "-q" : stamp
     }
 
     /// Target returns the pixel size a pool is drawn at: the largest among its widgets.
@@ -108,27 +111,27 @@ enum PoolPlan {
     }
 
     /// Tasks returns the work that takes a pool to goal, at most limit tasks. Room caps how many
-    /// photos may be added. Days lists the On This Day window, today first, and is empty for
+    /// photos may be added. Stale holds the files to draw again. Days lists the On This Day window, today first, and is empty for
     /// other sources.
     static func tasks(
-        items: [PoolItem], goal: Goal, stamp: String, shown: Shown, days: [String], room: Int, limit: Int
+        items: [PoolItem], goal: Goal, stale: Set<String>, shown: Shown, days: [String], room: Int, limit: Int
     ) -> [Task] {
         guard limit > 0 else { return [] }
         let tasks = days.isEmpty
-            ? plain(items: items, goal: goal, stamp: stamp, shown: shown, room: room)
-            : daily(items: items, goal: goal, stamp: stamp, days: days, room: room)
+            ? plain(items: items, goal: goal, stale: stale, shown: shown, room: room)
+            : daily(items: items, goal: goal, stale: stale, days: days, room: room)
         return Array(tasks.prefix(limit))
     }
 
     /// Plain plans a pool that is not On This Day.
-    private static func plain(items: [PoolItem], goal: Goal, stamp: String, shown: Shown, room: Int) -> [Task] {
+    private static func plain(items: [PoolItem], goal: Goal, stale: Set<String>, shown: Shown, room: Int) -> [Task] {
         let space = max(0, min(room, cap - items.count))
         switch goal {
         case .firstFill:
             return Array(repeating: .append(day: nil), count: min(space, max(0, firstFill - items.count)))
         case .full:
-            let stale = oldestShownFirst(items.indices.filter { items[$0].stamp != stamp }, shown: shown)
-            return stale.map { .redraw(file: items[$0].file) } + Array(repeating: .append(day: nil), count: space)
+            let old = oldestShownFirst(items.indices.filter { stale.contains(items[$0].file) }, shown: shown)
+            return old.map { .redraw(file: items[$0].file) } + Array(repeating: .append(day: nil), count: space)
         case .roll:
             let used = items.indices.filter { shown.last[$0] != nil && !shown.current.contains($0) }
             return oldestShownFirst(used, shown: shown).map { .replace(file: items[$0].file, day: nil) }
@@ -137,7 +140,7 @@ enum PoolPlan {
 
     /// Daily plans an On This Day pool. Each day in the window gets an equal share of the pool,
     /// and days that have passed are dropped once the days ahead are filled.
-    private static func daily(items: [PoolItem], goal: Goal, stamp: String, days: [String], room: Int) -> [Task] {
+    private static func daily(items: [PoolItem], goal: Goal, stale: Set<String>, days: [String], room: Int) -> [Task] {
         let perDay = max(1, cap / days.count)
         var have: [String: Int] = [:]
         for item in items {
@@ -155,8 +158,8 @@ enum PoolPlan {
         case .full:
             let window = Set(days)
             let expired = items.filter { !window.contains($0.dayKey ?? "") }
-            let stale = items.filter { window.contains($0.dayKey ?? "") && $0.stamp != stamp }
-            return stale.map { .redraw(file: $0.file) } + days.flatMap(appends) + expired.map { .drop(file: $0.file) }
+            let old = items.filter { window.contains($0.dayKey ?? "") && stale.contains($0.file) }
+            return old.map { .redraw(file: $0.file) } + days.flatMap(appends) + expired.map { .drop(file: $0.file) }
         case .roll:
             return []
         }

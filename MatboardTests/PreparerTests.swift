@@ -70,7 +70,7 @@ final class PreparerTests: XCTestCase {
             }
             for item in manifest.items {
                 XCTAssertTrue(item.file.hasSuffix(".heic"), "test \(testNum)")
-                XCTAssertEqual(item.stamp, PoolPlan.stamp(target: target), "test \(testNum)")
+                XCTAssertTrue(item.stamp.hasPrefix(PoolPlan.stamp(target: target)), "test \(testNum)")
                 let path = preparer.store.poolDirectory(job.spec.key).appendingPathComponent(item.file).path
                 let image = try XCTUnwrap(UIImage(contentsOfFile: path), "test \(testNum)")
                 XCTAssertEqual(image.size.width * image.scale, target.width, "test \(testNum)")
@@ -96,7 +96,8 @@ final class PreparerTests: XCTestCase {
         let after = try XCTUnwrap(try preparer.store.manifest(small.spec.key))
         XCTAssertEqual(after.items.map(\.assetID), before.items.map(\.assetID))
         XCTAssertEqual(after.seats, before.seats)
-        XCTAssertEqual(Set(after.items.map(\.stamp)), [PoolPlan.stamp(target: metrics.pixelSize(for: .large))])
+        let large = PoolPlan.stamp(target: metrics.pixelSize(for: .large))
+        XCTAssertTrue(after.items.allSatisfy { $0.stamp.hasPrefix(large) })
         let files = try FileManager.default.contentsOfDirectory(atPath: preparer.store.poolDirectory(small.spec.key).path)
         XCTAssertEqual(files.count, after.items.count + 1)
     }
@@ -171,6 +172,34 @@ final class PreparerTests: XCTestCase {
         let path = store.poolDirectory(job.spec.key).appendingPathComponent(gone.file).path
         XCTAssertFalse(FileManager.default.fileExists(atPath: path))
         XCTAssertEqual(Library.purgeGone(job.spec.key, store: store), 0)
+    }
+
+    /// Favor sets the favorite flag of photos in the simulator's library, which also counts as an edit.
+    private func favor(_ assets: [PHAsset], _ wanted: Bool) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            for asset in assets { PHAssetChangeRequest(for: asset).isFavorite = wanted }
+        }
+    }
+
+    /// TestEditedPhoto checks a photo changed in the library is drawn again, and no other.
+    func testEditedPhoto() async throws {
+        try requireLibrary()
+        let preparer = makePreparer()
+        let job = PoolJob(spec: spec(), families: [.small], starts: [0])
+        try await fill(preparer, job, .firstFill)
+        let pool = try XCTUnwrap(try preparer.store.manifest(job.spec.key))
+        func redraws() -> [PoolPlan.Task] {
+            preparer.plan(job, goal: .full, limit: 99, freeTotal: PoolPlan.totalBytesCap, now: Date())
+                .filter { !$0.needsNewPhoto }
+        }
+        XCTAssertEqual(redraws(), [])
+        let item = try XCTUnwrap(pool.items.last)
+        let asset = try XCTUnwrap(Library.asset(item.assetID))
+        // The stamp counts whole seconds, so an edit in the second of the last one would not show.
+        try await Task.sleep(for: .milliseconds(1100))
+        try await favor([asset], !asset.isFavorite)
+        XCTAssertEqual(redraws(), [.redraw(file: item.file)])
+        try await favor([asset], asset.isFavorite)
     }
 
     /// TestMissingAlbum checks a deleted album is reported.

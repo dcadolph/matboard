@@ -272,7 +272,7 @@ enum Library {
     /// Draw renders a photo with the look at target and encodes it for the pool.
     static func draw(_ source: CGImage, target: CGSize, look: Look, focusPoint: FocusPoint?) -> ImageFile.Encoded? {
         var focus: FocusArea?
-        if look.fill == .fill, look.mat != .blurred {
+        if look.crops {
             if let point = focusPoint {
                 focus = FocusArea(subject: CGRect(x: point.x, y: point.y, width: 0, height: 0), keep: nil)
             } else {

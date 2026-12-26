@@ -49,8 +49,9 @@ final class Preparer {
         let key = job.spec.key
         let manifest = try? store.manifest(key)
         let items = manifest?.items ?? []
+        let stale = goal == .full ? Library.stale(items, spec: job.spec, target: target(job), store: store) : []
         return PoolPlan.tasks(
-            items: items, goal: goal, stamp: PoolPlan.stamp(target: target(job)), shown: shown(manifest, now: now),
+            items: items, goal: goal, stale: stale, shown: shown(manifest, now: now),
             days: days(job.spec, now: now), room: PoolPlan.room(items: items, freeTotal: freeTotal), limit: limit
         )
     }
@@ -146,7 +147,8 @@ final class Preparer {
         }
         return PoolItem(
             assetID: photo.id, file: try Library.write(encoded, key: job.spec.key, store: store), date: photo.date,
-            place: place, dayKey: nil, stamp: PoolPlan.stamp(target: target), bytes: encoded.data.count
+            place: place, dayKey: nil, stamp: Library.stamp(photo, look: job.spec.look, target: target, focus: focus),
+            bytes: encoded.data.count
         )
     }
 
