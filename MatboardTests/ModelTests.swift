@@ -87,6 +87,40 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(try store.presets(), [])
     }
 
+    /// TestRemovedCopy checks a kept photo taken out of its set leaves the set, the widget and the
+    /// disk, and that a copy another set uses stays on disk.
+    func testRemovedCopy() throws {
+        let store = try makeStore()
+        for id in ["a", "b", "shared"] {
+            try keep(store, id, date: nil)
+        }
+        let old = set("Old", ["a", "b", "shared"], keep: true), other = set("Other", ["shared"], keep: true)
+        try store.saveSets([old, other])
+        let spec = PoolSpec(
+            source: Source(kind: .handPicked, collectionID: old.id.uuidString),
+            filter: SourceFilter(includeLivePhotos: true, skipScreenshots: false, orientation: .all),
+            order: .newestFirst, rotation: .interval(minutes: 60), look: .standard, shape: .square
+        )
+        let items = ["a", "b", "shared"].map {
+            PoolItem(assetID: $0, file: "\($0).heic", date: nil, place: nil, dayKey: nil, stamp: "", bytes: 1)
+        }
+        try store.saveManifest(PoolManifest(key: spec.key, spec: spec, createdAt: Date(), startSlot: 0, items: items))
+        try FileManager.default.createDirectory(at: store.poolDirectory(spec.key), withIntermediateDirectories: true)
+        let drawn = store.poolDirectory(spec.key).appendingPathComponent("b.heic")
+        try Data([1]).write(to: drawn)
+        let copy = store.keptURL(try XCTUnwrap(try store.kept()["b"]))
+        let model = AppModel(store: store)
+        model.load()
+
+        var smaller = old
+        smaller.items.removeAll { $0.assetID != "a" }
+        try model.saveSet(smaller)
+        XCTAssertEqual(try store.manifest(spec.key)?.items.map(\.assetID), ["a"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: drawn.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+        XCTAssertEqual(Set(try store.kept().keys), ["a", "shared"])
+    }
+
     /// TestProblemWords checks each alert.
     func testProblemWords() {
         let full = "There isn't enough space on this iPad. Free up some space, then tap Save again."

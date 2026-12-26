@@ -54,17 +54,36 @@ final class SetPhotosTests: XCTestCase {
     /// TestWords checks what the app says about missing photos.
     func testWords() {
         XCTAssertEqual(
-            MissingWords.some(1), "1 photo in this set can't be found in Photos. It may have been deleted."
+            MissingWords.some(1), "1 photo in this set can't be found in Photos. It may have been deleted or hidden."
         )
         XCTAssertEqual(
-            MissingWords.some(2), "2 photos in this set can't be found in Photos. They may have been deleted."
+            MissingWords.some(2), "2 photos in this set can't be found in Photos. They may have been deleted or hidden."
         )
         XCTAssertEqual(MissingWords.remove(1), "Remove it from this set")
         XCTAssertEqual(MissingWords.remove(2), "Remove them from this set")
         XCTAssertEqual(
             MissingWords.all(device: "iPad"),
             "Matboard can't find this set's photos in Photos. This can happen on a new iPad, or if the photos were "
-                + "deleted. Pick the photos again to show this set in your widgets."
+                + "deleted or hidden. Pick the photos again to show this set in your widgets."
+        )
+    }
+
+    /// TestKeptWords checks that no sentence about a kept copy claims to know a photo was deleted.
+    func testKeptWords() {
+        XCTAssertEqual(KeptWords.onlyHere(1, whole: true), "It may have been deleted or hidden in Photos.")
+        XCTAssertEqual(KeptWords.onlyHere(2, whole: true), "They may have been deleted or hidden in Photos.")
+        XCTAssertEqual(
+            KeptWords.onlyHere(1, whole: false),
+            "Matboard can't see this in Photos. It may be deleted, hidden, or not shared with Matboard."
+        )
+        XCTAssertEqual(
+            KeptWords.onlyHere(2, whole: false),
+            "Matboard can't see these in Photos. They may be deleted, hidden, or not shared with Matboard."
+        )
+        XCTAssertEqual(
+            KeptWords.promise,
+            "These stay in Matboard, and can show in widgets, even if you delete or hide them in Photos. To stop "
+                + "showing one, remove it from this set."
         )
     }
 

@@ -74,7 +74,7 @@ struct StorageView: View {
                             .foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("Photos you asked Matboard to keep. They stay even if you delete them from Photos.")
+                    Text(KeptWords.storage)
                 }
             }
         }

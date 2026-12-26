@@ -57,8 +57,8 @@ enum MissingWords {
     /// Some says how many photos are missing.
     static func some(_ count: Int) -> String {
         count == 1
-            ? "1 photo in this set can't be found in Photos. It may have been deleted."
-            : "\(count) photos in this set can't be found in Photos. They may have been deleted."
+            ? "1 photo in this set can't be found in Photos. It may have been deleted or hidden."
+            : "\(count) photos in this set can't be found in Photos. They may have been deleted or hidden."
     }
 
     /// Remove is the button that takes the missing photos out of the set.
@@ -69,11 +69,41 @@ enum MissingWords {
     /// All says that every photo is missing, and what to do about it.
     static func all(device: String = deviceName) -> String {
         "Matboard can't find this set's photos in Photos. This can happen on a new \(device), or if the photos were"
-            + " deleted. Pick the photos again to show this set in your widgets."
+            + " deleted or hidden. Pick the photos again to show this set in your widgets."
     }
 
     /// Count words how many photos a set has.
     static func count(_ count: Int) -> String { count == 1 ? "1 photo" : "\(count) photos" }
+}
+
+/// KeptWords is what the app says about copies Matboard keeps. iOS does not tell a hidden photo from a
+/// deleted one while the Hidden album is locked, which it is by default, so no sentence claims to know.
+enum KeptWords {
+    /// Promise says under the Keep switch what keeping a copy means.
+    static let promise = "These stay in Matboard, and can show in widgets, even if you delete or hide them in Photos."
+        + " To stop showing one, remove it from this set."
+    /// Storage says the same on the Storage page.
+    static let storage = "Photos you asked Matboard to keep. They stay, and can show in widgets, even if you delete or"
+        + " hide them in Photos."
+
+    /// OnlyHere explains photos that only Matboard still has. Whole is true with full access.
+    static func onlyHere(_ count: Int, whole: Bool) -> String {
+        guard !whole else {
+            return count == 1
+                ? "It may have been deleted or hidden in Photos."
+                : "They may have been deleted or hidden in Photos."
+        }
+        return count == 1
+            ? "Matboard can't see this in Photos. It may be deleted, hidden, or not shared with Matboard."
+            : "Matboard can't see these in Photos. They may be deleted, hidden, or not shared with Matboard."
+    }
+
+    /// OnlyCopy warns that the copies of count photos may be the only ones.
+    static func onlyCopy(_ count: Int) -> String {
+        count == 1
+            ? "If it was deleted there, and not just hidden, this is the only copy."
+            : "If they were deleted there, and not just hidden, these are the only copies."
+    }
 }
 
 /// HiddenWords is what the editor says about photos in a set that are hidden in Photos.

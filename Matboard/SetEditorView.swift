@@ -261,10 +261,8 @@ extension SetEditorView {
                     }
                 }
             } header: {
-                if !photos.whole, model.granted {
-                    Text(onlyHereItems.count == 1
-                        ? "Matboard can't see this in Photos. It may be deleted, or not shared with Matboard."
-                        : "Matboard can't see these in Photos. They may be deleted, or not shared with Matboard.")
+                if model.granted {
+                    Text(KeptWords.onlyHere(onlyHereItems.count, whole: photos.whole))
                         .font(.footnote)
                         .textCase(nil)
                 }
@@ -341,7 +339,7 @@ extension SetEditorView {
                     Text("Keep copies in Matboard")
                     Text(keepBlocked
                         ? "Needs photo access."
-                        : "These stay in Matboard even if you delete them from Photos.")
+                        : KeptWords.promise)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

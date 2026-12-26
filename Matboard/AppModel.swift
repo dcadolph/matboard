@@ -507,14 +507,14 @@ final class AppModel: ObservableObject {
     func savingLoss(_ set: PhotoSet, made: Set<String>) -> KeepLoss {
         KeepLoss.saving(
             set, over: sets.first { $0.id == set.id }, others: sets.filter { $0.id != set.id }, copies: copied(),
-            made: made, certain: PhotoAccess.whole, inLibrary: inLibrary
+            made: made, inLibrary: inLibrary
         )
     }
 
     /// DeletingLoss works out what deleting a set would delete for good.
     func deletingLoss(_ set: PhotoSet) -> KeepLoss {
         KeepLoss.deleting(
-            set, others: sets.filter { $0.id != set.id }, copies: copied(), certain: PhotoAccess.whole,
+            set, others: sets.filter { $0.id != set.id }, copies: copied(),
             inLibrary: inLibrary
         )
     }

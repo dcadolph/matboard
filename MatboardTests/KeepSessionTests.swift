@@ -35,6 +35,11 @@ final class KeepSessionTests: XCTestCase {
         return Keeper.Original(image: try XCTUnwrap(image.cgImage), date: nil, latitude: nil, longitude: nil)
     }
 
+    /// One is the warning that one copy may be the only one.
+    private let one = "If it was deleted there, and not just hidden, this is the only copy."
+    /// Many is the warning that several copies may be the only ones.
+    private let many = "If they were deleted there, and not just hidden, these are the only copies."
+
     /// TestSavingLoss checks what Save would delete and the question it asks. The library has
     /// every photo but the ones named gone.
     func testSavingLoss() {
@@ -49,11 +54,11 @@ final class KeepSessionTests: XCTestCase {
             ( // Test 1: Keep turned off with photos gone from Photos.
                 set(["a", "gone1", "gone2"], keep: true), set(["a", "gone1", "gone2"], keep: false), [], [],
                 ["a", "gone1", "gone2"], ["gone1", "gone2"], "Remove 3 kept copies?",
-                "Photos still in your library stay in the set. 2 are no longer in Photos and will be gone for good."
+                "Photos still in your library stay in the set. Matboard can't see 2 of them in Photos. " + many
             ),
             ( // Test 2: An only copy removed with Keep still on.
                 set(["a", "gone1"], keep: true), set(["a"], keep: true), [], [], ["gone1"], ["gone1"],
-                "Remove 1 photo for good?", "It is no longer in Photos, so Matboard has the only copy."
+                "Remove 1 kept copy?", "Matboard can't see this photo in Photos. " + one
             ),
             ( // Test 3: A photo still in Photos removed with Keep on needs no question.
                 set(["a", "b"], keep: true), set(["a"], keep: true), [], [], ["b"], [], nil, nil
@@ -72,7 +77,7 @@ final class KeepSessionTests: XCTestCase {
         for (testNum, test) in tests.enumerated() {
             let loss = KeepLoss.saving(
                 test.after, over: test.before, others: test.others, copies: ["a", "b", "gone1", "gone2"],
-                made: test.made, certain: true, inLibrary: { $0.filter { !$0.hasPrefix("gone") } }
+                made: test.made, inLibrary: { $0.filter { !$0.hasPrefix("gone") } }
             )
             XCTAssertEqual(loss.copies, test.wantCopies, "test \(testNum)")
             XCTAssertEqual(loss.lost, test.wantLost, "test \(testNum)")
@@ -85,21 +90,21 @@ final class KeepSessionTests: XCTestCase {
     func testDeletingLoss() {
         let tests: [(set: PhotoSet, others: [PhotoSet], wantMessage: String?)] = [
             (set(["a"], keep: true), [], nil), // Test 0: Still in Photos.
-            (set(["a", "gone1"], keep: true), [], "1 photo is no longer in Photos and will be gone for good."), // Test 1.
+            (set(["a", "gone1"], keep: true), [], "Matboard can't see 1 of its photos in Photos. " + one), // Test 1.
             (set(["gone1"], keep: true), [set(["gone1"], keep: true)], nil), // Test 2: Another set keeps it.
             (set(["gone1"], keep: false), [], nil), // Test 3: A Live set has no copies.
         ]
         for (testNum, test) in tests.enumerated() {
             let loss = KeepLoss.deleting(
-                test.set, others: test.others, copies: ["a", "gone1"], certain: true,
+                test.set, others: test.others, copies: ["a", "gone1"],
                 inLibrary: { $0.filter { !$0.hasPrefix("gone") } }
             )
             XCTAssertEqual(loss.deleteWarning?.message, test.wantMessage, "test \(testNum)")
         }
     }
 
-    /// TestUncertainWords checks that without full access no question says a photo is gone, for one
-    /// photo and for more.
+    /// TestUncertainWords checks that no question says a photo is gone, since it may only be hidden or
+    /// not shared, for one photo and for more.
     func testUncertainWords() {
         let tests: [(lost: Set<String>, turnedOff: Bool, wantSave: KeepLoss.Words, wantDelete: String)] = [
             ( // Test 0: One photo, Keep turned off.
@@ -107,39 +112,38 @@ final class KeepSessionTests: XCTestCase {
                 .init(
                     title: "Remove 1 kept copy?",
                     message: "Photos still in your library stay in the set. Matboard can't see 1 of them in Photos. "
-                        + "If it was deleted there, this is the only copy."
+                        + one
                 ),
-                "Matboard can't see 1 of its photos in Photos. If it was deleted there, this is the only copy."
+                "Matboard can't see 1 of its photos in Photos. " + one
             ),
             ( // Test 1: Two photos, Keep turned off.
                 ["a", "b"], true,
                 .init(
                     title: "Remove 2 kept copies?",
                     message: "Photos still in your library stay in the set. Matboard can't see 2 of them in Photos. "
-                        + "If they were deleted there, these are the only copies."
+                        + many
                 ),
-                "Matboard can't see 2 of its photos in Photos. If they were deleted there, these are the only copies."
+                "Matboard can't see 2 of its photos in Photos. " + many
             ),
             ( // Test 2: One photo removed.
                 ["a"], false,
                 .init(
                     title: "Remove 1 kept copy?",
-                    message: "Matboard can't see this photo in Photos. If it was deleted there, this is the only copy."
+                    message: "Matboard can't see this photo in Photos. " + one
                 ),
-                "Matboard can't see 1 of its photos in Photos. If it was deleted there, this is the only copy."
+                "Matboard can't see 1 of its photos in Photos. " + one
             ),
             ( // Test 3: Two photos removed.
                 ["a", "b"], false,
                 .init(
                     title: "Remove 2 kept copies?",
-                    message: "Matboard can't see these photos in Photos. If they were deleted there, these are the "
-                        + "only copies."
+                    message: "Matboard can't see these photos in Photos. " + many
                 ),
-                "Matboard can't see 2 of its photos in Photos. If they were deleted there, these are the only copies."
+                "Matboard can't see 2 of its photos in Photos. " + many
             ),
         ]
         for (testNum, test) in tests.enumerated() {
-            let loss = KeepLoss(copies: test.lost, lost: test.lost, certain: false, turnedOff: test.turnedOff)
+            let loss = KeepLoss(copies: test.lost, lost: test.lost, turnedOff: test.turnedOff)
             XCTAssertEqual(loss.saveWarning, test.wantSave, "test \(testNum)")
             XCTAssertEqual(loss.deleteWarning?.message, test.wantDelete, "test \(testNum)")
         }

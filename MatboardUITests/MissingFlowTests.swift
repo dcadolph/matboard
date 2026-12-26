@@ -32,7 +32,7 @@ final class MissingFlowTests: UITestCase {
         XCTAssertTrue(app.buttons["Beach, 2 photos"].waitForExistence(timeout: 10))
 
         app = reopen(app, TestSwitch.missSome, row: "Beach, 2 photos")
-        let words = app.staticTexts["2 photos in this set can't be found in Photos. They may have been deleted."]
+        let words = app.staticTexts["2 photos in this set can't be found in Photos. They may have been deleted or hidden."]
         XCTAssertTrue(words.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["2 photos"].exists)
         snapBoth(app, "missing-some")

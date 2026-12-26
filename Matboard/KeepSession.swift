@@ -15,9 +15,6 @@ struct KeepLoss: Equatable {
     var copies: Set<String>
     /// Lost are the photos Matboard cannot find in Photos, so its copy may be the only one.
     var lost: Set<String>
-    /// Certain is true with full access, when a photo not found is known to be deleted. Without it
-    /// the photo may only be unshared, and the words say so.
-    var certain: Bool
     /// TurnedOff is true when Keep was turned off, which removes every copy in the set.
     var turnedOff: Bool
 
@@ -26,83 +23,45 @@ struct KeepLoss: Equatable {
     /// InLibrary returns which of the given photos the library has.
     static func saving(
         _ set: PhotoSet, over saved: PhotoSet?, others: [PhotoSet], copies: Set<String>, made: Set<String>,
-        certain: Bool, inLibrary: (Set<String>) -> Set<String>
+        inLibrary: (Set<String>) -> Set<String>
     ) -> KeepLoss {
         let unused = PhotoSet.keptIDs([saved].compactMap { $0 }).union(made).intersection(copies)
             .subtracting(PhotoSet.keptIDs(others + [set]))
         return KeepLoss(
-            copies: unused.subtracting(made), lost: unused.subtracting(inLibrary(unused)), certain: certain,
+            copies: unused.subtracting(made), lost: unused.subtracting(inLibrary(unused)),
             turnedOff: saved?.isKept == true && !set.isKept
         )
     }
 
     /// Deleting works out what goes when a whole set is deleted.
     static func deleting(
-        _ set: PhotoSet, others: [PhotoSet], copies: Set<String>, certain: Bool,
+        _ set: PhotoSet, others: [PhotoSet], copies: Set<String>,
         inLibrary: (Set<String>) -> Set<String>
     ) -> KeepLoss {
         let unused = PhotoSet.keptIDs([set]).intersection(copies).subtracting(PhotoSet.keptIDs(others))
-        return KeepLoss(copies: unused, lost: unused.subtracting(inLibrary(unused)), certain: certain, turnedOff: false)
+        return KeepLoss(copies: unused, lost: unused.subtracting(inLibrary(unused)), turnedOff: false)
     }
 
     /// SaveWarning is what to ask before Save, or nil when nothing worth asking about goes.
     var saveWarning: Words? {
-        if turnedOff, !copies.union(lost).isEmpty {
-            let count = copies.union(lost).count
-            var message = "Photos still in your library stay in the set."
-            if !lost.isEmpty, !certain {
-                message += lost.count == 1
-                    ? " Matboard can't see 1 of them in Photos. If it was deleted there, this is the only copy."
-                    : " Matboard can't see \(lost.count) of them in Photos. If they were deleted there, these are the"
-                        + " only copies."
-            } else if !lost.isEmpty {
-                message += lost.count == 1
-                    ? " 1 is no longer in Photos and will be gone for good."
-                    : " \(lost.count) are no longer in Photos and will be gone for good."
-            }
-            return Words(title: count == 1 ? "Remove 1 kept copy?" : "Remove \(count) kept copies?", message: message)
+        let count = turnedOff ? copies.union(lost).count : lost.count
+        guard count > 0 else { return nil }
+        var message = turnedOff ? "Photos still in your library stay in the set." : ""
+        if turnedOff, !lost.isEmpty {
+            message += " Matboard can't see \(lost.count) of them in Photos. \(KeptWords.onlyCopy(lost.count))"
+        } else if !turnedOff {
+            message = "Matboard can't see \(count == 1 ? "this photo" : "these photos") in Photos."
+                + " \(KeptWords.onlyCopy(count))"
         }
-        guard !lost.isEmpty else { return nil }
-        guard certain else {
-            return lost.count == 1
-                ? Words(
-                    title: "Remove 1 kept copy?",
-                    message: "Matboard can't see this photo in Photos. If it was deleted there, this is the only copy."
-                )
-                : Words(
-                    title: "Remove \(lost.count) kept copies?",
-                    message: "Matboard can't see these photos in Photos. If they were deleted there, these are the"
-                        + " only copies."
-                )
-        }
-        return lost.count == 1
-            ? Words(
-                title: "Remove 1 photo for good?",
-                message: "It is no longer in Photos, so Matboard has the only copy."
-            )
-            : Words(
-                title: "Remove \(lost.count) photos for good?",
-                message: "They are no longer in Photos, so Matboard has the only copies."
-            )
+        return Words(title: count == 1 ? "Remove 1 kept copy?" : "Remove \(count) kept copies?", message: message)
     }
 
-    /// DeleteWarning is what to ask before deleting the set, or nil when no photo is lost.
+    /// DeleteWarning is what to ask before deleting the set, or nil when no photo may be lost.
     var deleteWarning: Words? {
         guard !lost.isEmpty else { return nil }
-        guard certain else {
-            return Words(
-                title: "Delete this set?",
-                message: lost.count == 1
-                    ? "Matboard can't see 1 of its photos in Photos. If it was deleted there, this is the only copy."
-                    : "Matboard can't see \(lost.count) of its photos in Photos. If they were deleted there, these are"
-                        + " the only copies."
-            )
-        }
         return Words(
             title: "Delete this set?",
-            message: lost.count == 1
-                ? "1 photo is no longer in Photos and will be gone for good."
-                : "\(lost.count) photos are no longer in Photos and will be gone for good."
+            message: "Matboard can't see \(lost.count) of its photos in Photos. \(KeptWords.onlyCopy(lost.count))"
         )
     }
 }
