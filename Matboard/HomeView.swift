@@ -169,7 +169,7 @@ struct WidgetsTab: View {
             ForEach(model.widgets) { row in
                 WidgetRowView(
                     row: row, status: model.statusText(for: row), detail: model.detailText(for: row),
-                    addPhotos: { presentLimitedLibraryPicker() }
+                    addPhotos: { presentLimitedLibraryPicker { model.refresh() } }
                 )
                     .contentShape(Rectangle())
                     .onTapGesture { selected = row }
@@ -234,10 +234,17 @@ struct WidgetRowView: View {
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                 }
-                if status == AppModel.noMatch {
-                    Text("Touch and hold the widget and tap Edit Widget to change its photos.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if status == row.status.text {
+                    if let hint = row.status.hint {
+                        Text(hint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let share = row.status.share {
+                        Button(share, action: addPhotos)
+                            .font(.caption)
+                            .buttonStyle(.borderless)
+                    }
                 }
                 if let warning = row.warning {
                     Button(action: addPhotos) {

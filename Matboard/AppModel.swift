@@ -17,8 +17,8 @@ struct WidgetRow: Identifiable, Equatable {
     var poolKey: String?
     /// Start is the widget's hidden start, which moves it along its pool.
     var start: Int
-    /// Status is the widget's state in words when it is not preparing.
-    var status: String
+    /// Status says how the widget is doing.
+    var status: WidgetStatus
     /// Photos counts the photos prepared for the widget.
     var photos: Int
     /// PhotoPath is the prepared photo the widget shows now, when there is one.
@@ -72,9 +72,6 @@ final class AppModel: ObservableObject {
 
     /// LibraryChanges counts changes to the photo library, so an open editor looks again.
     @Published private(set) var libraryChanges = 0
-
-    /// NoMatch is the status of a widget whose settings match no photos.
-    static let noMatch = "No photos match this widget's settings"
 
     /// KeptPhotosName is the set that holds every kept copy after the owner starts over.
     nonisolated static let keptPhotosName = "Kept photos"
@@ -281,7 +278,8 @@ final class AppModel: ObservableObject {
     /// StatusText is a row's status. A widget with fewer than FirstFill photos shows its
     /// progress toward them; after that it reads Ready.
     func statusText(for row: WidgetRow) -> String {
-        guard let busy, busy.key == row.poolKey, row.photos < PoolPlan.firstFill else { return row.status }
+        guard let busy, busy.key == row.poolKey, row.photos < PoolPlan.firstFill, row.status.fills
+        else { return row.status.text }
         return "Getting photos ready, \(row.photos) of \(PoolPlan.firstFill)"
     }
 
@@ -354,16 +352,17 @@ final class AppModel: ObservableObject {
             case .incomplete(let text):
                 rows.append(WidgetRow(
                     id: "\(rows.count)-incomplete", family: family, source: source(for: intent),
-                    poolKey: nil, start: 0, status: text, photos: 0, photoPath: nil, warning: nil
+                    poolKey: nil, start: 0, status: granted ? .incomplete(text) : .needsAccess, photos: 0,
+                    photoPath: nil, warning: nil
                 ))
             case .ready(let spec):
                 let start = intent.start ?? 0
-                let path = photoPath(for: spec, start: start)
+                let look = look(at: spec, start: start)
                 resolved.append((family, spec, start))
                 rows.append(WidgetRow(
                     id: "\(rows.count)-\(spec.key)", family: family, source: source(for: intent),
-                    poolKey: spec.key, start: start, status: status(for: spec.key), photos: photoCount(spec.key),
-                    photoPath: path, warning: warning(for: spec)
+                    poolKey: spec.key, start: start, status: look.status, photos: photoCount(spec.key),
+                    photoPath: look.path, warning: look.status.fills ? warning(for: spec) : nil
                 ))
             }
         }
@@ -414,7 +413,7 @@ final class AppModel: ObservableObject {
         widgets = widgets.map { row in
             guard row.poolKey == key else { return row }
             var updated = row
-            updated.status = status(for: key)
+            (updated.status, updated.photoPath) = look(at: spec, start: row.start)
             updated.photos = photoCount(key)
             updated.photoPath = photoPath(for: spec, start: row.start)
             return updated
@@ -492,10 +491,30 @@ final class AppModel: ObservableObject {
         return store.poolDirectory(spec.key).appendingPathComponent(item.file).path
     }
 
-    /// Status describes a pool in words.
-    private func status(for key: String) -> String {
-        guard let manifest = try? store.manifest(key) else { return "Not ready yet" }
-        return manifest.items.isEmpty ? Self.noMatch : "Ready"
+    /// Look returns how a widget with this spec and start is doing, and the prepared photo it shows now. It
+    /// has none while the widget asks for access.
+    func look(at spec: PoolSpec, start: Int) -> (status: WidgetStatus, path: String?) {
+        let path = photoPath(for: spec, start: start)
+        let copies = (try? Library.copies(spec, store: store)) ?? [:]
+        var facts = WidgetStatus.Facts(
+            access: status, kind: spec.source.kind, copies: !copies.isEmpty,
+            photos: (try? store.manifest(spec.key))?.items.count
+        )
+        switch spec.source.kind {
+        case .handPicked:
+            if let sets = try? store.sets() {
+                let set = sets.first { $0.id.uuidString == spec.source.collectionID }
+                let ids = set?.items.map(\.assetID) ?? []
+                facts.gone = set == nil
+                facts.unshared = !ids.isEmpty && Library.found(ids).isEmpty
+            }
+        case .album:
+            facts.gone = granted && PhotoAccess.album(spec.source.collectionID) == nil
+        case .library, .onThisDay:
+            break
+        }
+        let status = WidgetStatus(facts)
+        return (status, status == .needsAccess ? nil : path)
     }
 
     /// Warning explains when limited access shrinks a source.
