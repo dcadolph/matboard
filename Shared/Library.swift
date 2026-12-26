@@ -142,8 +142,20 @@ enum Library {
         return ids.filter { !hidden.contains($0) }
     }
 
-    /// PurgeGone removes from a pool every photo deleted from the library or hidden, deletes its
-    /// prepared file, and returns how many it removed. It takes no photo for deleted when the library
+    /// Outside returns the photos among ids that the library has and a pool's album does not. It is empty for
+    /// other sources, and when the album itself is missing.
+    private static func outside(_ spec: PoolSpec, among ids: [String]) -> Set<String> {
+        guard spec.source.kind == .album, !ids.isEmpty, let album = PhotoAccess.album(spec.source.collectionID)
+        else { return [] }
+        let options = PHFetchOptions()
+        options.predicate = NSPredicate(format: "localIdentifier IN %@", ids)
+        var outside = Set(ids)
+        PhotoAccess.assets(in: album, options).enumerateObjects { asset, _, _ in outside.remove(asset.localIdentifier) }
+        return outside
+    }
+
+    /// PurgeGone removes from a pool every photo deleted from the library, hidden, or taken out of the pool's
+    /// album, deletes its prepared file, and returns how many it removed. It takes no photo for deleted when the library
     /// cannot be read, or when no photo resolves and the library shows no photos at all, so a library
     /// that is briefly unavailable never empties a pool. Photos with a kept copy stay unless hidden.
     static func purgeGone(
@@ -161,6 +173,7 @@ enum Library {
             probe.fetchLimit = 1
             if !found.isEmpty || PhotoAccess.assets(probe).count > 0 { gone.formUnion(absent) }
         }
+        gone.formUnion(outside(manifest.spec, among: found.keys.filter { !hidden.contains($0) }))
         guard !gone.isEmpty else { return 0 }
         var removed = 0
         let saved = try? store.change(key, now: now, calendar: calendar) { pool in

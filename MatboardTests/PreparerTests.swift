@@ -202,6 +202,36 @@ final class PreparerTests: XCTestCase {
         try await favor([asset], asset.isFavorite)
     }
 
+    /// TestLeftAlbum checks a photo taken out of an album leaves the album's pool, and that a missing album
+    /// empties nothing. The Favorites album stands in for one of the owner's.
+    func testLeftAlbum() async throws {
+        try requireLibrary()
+        let album = try XCTUnwrap(PhotoAccess.albums(.smartAlbum, .smartAlbumFavorites).firstObject)
+        let photos = try Library.fetch(spec(), store: makePreparer().store)
+        let assets = (0..<min(3, photos.count)).compactMap { Library.asset(photos.photo($0).id) }
+        guard assets.count == 3 else { throw XCTSkip("library too small") }
+        let plain = assets.filter { !$0.isFavorite }
+        try await favor(assets, true)
+        let preparer = makePreparer()
+        var job = PoolJob(spec: spec(kind: .album), families: [.small], starts: [0])
+        job.spec.source.collectionID = album.localIdentifier
+        try await fill(preparer, job, .firstFill)
+        let before = try XCTUnwrap(try preparer.store.manifest(job.spec.key)).items.map(\.assetID)
+        XCTAssertTrue(Set(before).isSuperset(of: assets.map(\.localIdentifier)))
+        XCTAssertEqual(Library.purgeGone(job.spec.key, store: preparer.store), 0)
+        try await favor([assets[0]], false)
+        XCTAssertEqual(Library.purgeGone(job.spec.key, store: preparer.store), 1)
+        let after = try XCTUnwrap(try preparer.store.manifest(job.spec.key))
+        XCTAssertEqual(after.items.map(\.assetID), before.filter { $0 != assets[0].localIdentifier })
+        var lost = after
+        lost.spec.source.collectionID = "gone"
+        lost.key = lost.spec.key
+        try preparer.store.saveManifest(lost)
+        XCTAssertEqual(Library.purgeGone(lost.key, store: preparer.store), 0)
+        try await favor(assets.filter { !plain.contains($0) }, true)
+        try await favor(plain, false)
+    }
+
     /// TestMissingAlbum checks a deleted album is reported.
     func testMissingAlbum() async throws {
         try requireLibrary()

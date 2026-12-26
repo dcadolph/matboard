@@ -104,6 +104,8 @@ final class AppModel: ObservableObject {
     private var keeping: Task<Void, Never>?
     /// Watcher passes photo library changes in while the app runs.
     private var watcher: LibraryWatcher?
+    /// Settling waits for the library to stop changing before a refresh.
+    private var settling: Task<Void, Never>?
 
     /// Identifying is the last lookup of cloud identifiers.
     private(set) var identifying: Task<Void, Never>?
@@ -669,8 +671,9 @@ final class AppModel: ObservableObject {
         Library.available(set, store: store)?.count ?? set.items.count
     }
 
-    /// LibraryChanged drops photos deleted from the library from every pool, then refreshes when any
-    /// left, so a deletion made while the app runs leaves the widgets at once. Sets keep every photo
+    /// LibraryChanged drops photos deleted from the library from every pool, so a deletion made while the
+    /// app runs leaves the widgets at once. It refreshes about a second after the last change, for new and
+    /// edited photos. Sets keep every photo
     /// the owner picked: a library that is briefly empty, or a new device that gave its photos new
     /// identifiers, looks the same as a deletion. Counts and widgets leave out what cannot be found.
     private func libraryChanged() {
@@ -680,9 +683,12 @@ final class AppModel: ObservableObject {
         for key in store.manifests().keys {
             purged += Library.purgeGone(key, store: store)
         }
-        guard purged > 0 else { return }
-        WidgetCenter.shared.reloadAllTimelines()
-        refresh()
+        if purged > 0 { WidgetCenter.shared.reloadAllTimelines() }
+        settling?.cancel()
+        settling = Task { [weak self] in
+            guard (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+            self?.refresh()
+        }
     }
 
     /// PruneSetPools removes photos taken out of a set from every pool built on it, keeping at
