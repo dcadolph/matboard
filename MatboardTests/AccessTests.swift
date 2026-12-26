@@ -38,6 +38,21 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(AccessCard.picked(3), "3 photos picked. Matboard can't show them yet.")
     }
 
+    /// TestCardList checks nobody gets past the photo card before Photos has an answer, and that the cards
+    /// opened on Add a widget have no photo card then.
+    func testCardList() {
+        let tests: [(request: CardsRequest, asked: Bool, want: [Card])] = [
+            (.all, false, [.welcome, .access]), // Test 0: Never asked.
+            (.all, true, [.welcome, .access, .addWidget, .makeItYours]), // Test 1: Any answer.
+            (.fromAddWidget, false, [.welcome, .addWidget, .makeItYours]), // Test 2: Show me again, never asked.
+            (.fromAddWidget, true, [.welcome, .access, .addWidget, .makeItYours]), // Test 3: Show me again.
+            (.addWidgetOnly, false, [.addWidget]), // Test 4: From Help.
+        ]
+        for (testNum, test) in tests.enumerated() {
+            XCTAssertEqual(Card.list(test.request, asked: test.asked), test.want, "test \(testNum)")
+        }
+    }
+
     /// TestAddWidgetSteps checks the words and stills for each version of iOS, and that the plus button's
     /// animation skips the menu.
     func testAddWidgetSteps() {

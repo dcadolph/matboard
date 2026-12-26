@@ -103,6 +103,83 @@ final class AccessFlowTests: UITestCase {
         checkNoPrompt("after Skip")
     }
 
+    /// OpenCards launches the app on the first-run cards.
+    private func openCards() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-first-run"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Your photos, framed."].waitForExistence(timeout: 20))
+        return app
+    }
+
+    /// Shows checks which card is in the middle of the screen.
+    private func shows(_ app: XCUIApplication, _ title: String, _ moment: String) {
+        let text = app.staticTexts[title]
+        XCTAssertTrue(text.waitForExistence(timeout: 20) && text.isHittable, "\(title) is not on screen \(moment)")
+    }
+
+    /// TestPhotoCard checks nobody swipes past the photo card before an answer, that quitting there brings the
+    /// cards back, and that both answers stay on the card and open the way on.
+    func testPhotoCard() {
+        var app = openCards()
+        app.swipeLeft()
+        shows(app, "Choose your photos.", "after a swipe")
+        for _ in 0..<2 { app.swipeLeft() }
+        shows(app, "Choose your photos.", "after a swipe with no answer")
+        XCTAssertFalse(app.staticTexts["Add a widget."].exists, "VoiceOver can reach a later card")
+        snap(app, "photo-card-no-answer")
+        app.swipeRight()
+        shows(app, "Your photos, framed.", "after a swipe back")
+        app.terminate()
+
+        app = XCUIApplication()
+        app.launchArguments = []
+        app.launch()
+        shows(app, "Your photos, framed.", "after quitting on the photo card")
+        app.swipeLeft()
+        askButton(app)?.tap()
+        dontAllow()
+        XCTAssertTrue(app.staticTexts["You can turn on photo access later in Settings."].waitForExistence(timeout: 8))
+        shows(app, "Choose your photos.", "after Don't Allow")
+        snap(app, "photo-card-refused")
+        app.swipeLeft()
+        shows(app, "Add a widget.", "after a swipe once refused")
+        app.swipeRight()
+        shows(app, "Choose your photos.", "after a swipe back once refused")
+        tapContinue(app)
+        shows(app, "Add a widget.", "after Continue once refused")
+        app.terminate()
+
+        app.resetAuthorizationStatus(for: .photos)
+        app = openCards()
+        app.swipeLeft()
+        askButton(app)?.tap()
+        XCTAssertTrue(allowPhotos(), "no prompt")
+        XCTAssertTrue(app.staticTexts["All set"].waitForExistence(timeout: 8))
+        shows(app, "Choose your photos.", "after Allow")
+        app.swipeLeft()
+        shows(app, "Add a widget.", "after a swipe once allowed")
+    }
+
+    /// TestShowMeAgain checks the cards opened from the Widgets tab have no photo card while Photos was never
+    /// asked.
+    func testShowMeAgain() {
+        let app = launch(TestSwitch.noWidgets)
+        let again = app.buttons["Show me again"]
+        reach(app, again)
+        again.tap()
+        shows(app, "Add a widget.", "after Show me again")
+        app.swipeRight()
+        shows(app, "Your photos, framed.", "before Add a widget")
+        tapContinue(app)
+        shows(app, "Add a widget.", "after Continue")
+        tapContinue(app)
+        shows(app, "Make it yours.", "after Continue")
+        app.buttons["Done"].tap()
+        XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 5))
+        checkNoPrompt("after the cards")
+    }
+
     /// TestKeepRefused checks the Keep switch asks for access, and stays off and dimmed after a no.
     func testKeepRefused() {
         let app = launch(TestSwitch.resetSets)

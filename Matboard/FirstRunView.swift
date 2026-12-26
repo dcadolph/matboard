@@ -22,6 +22,17 @@ enum Card: Int, CaseIterable, Identifiable {
 
     var id: Int { rawValue }
 
+    /// List returns the cards a request shows. Nobody gets past the access card before Photos has an answer,
+    /// so the cards after it join then. Asked is true once it has one. Opened on Add a widget with no answer,
+    /// there is no access card to go back to, since the Widgets tab asks.
+    static func list(_ request: CardsRequest, asked: Bool) -> [Card] {
+        switch request {
+        case .all: return asked ? allCases : [.welcome, .access]
+        case .fromAddWidget: return asked ? allCases : allCases.filter { $0 != .access }
+        case .addWidgetOnly: return [.addWidget]
+        }
+    }
+
     /// Title heads the card.
     var title: String {
         switch self {
@@ -55,12 +66,20 @@ struct FirstRunView: View {
     /// Finish closes the cards.
     var finish: () -> Void
     /// Page is the card on screen.
-    @State private var page: Card = .welcome
+    @State private var page: Card
     /// AccessNote reports the answer to the photo prompt.
     @State private var accessNote: String?
 
-    /// Cards lists the cards this request shows.
-    private var cards: [Card] { request == .addWidgetOnly ? [.addWidget] : Card.allCases }
+    /// Init opens the cards on the first one the request asks for.
+    init(request: CardsRequest, finish: @escaping () -> Void) {
+        self.request = request
+        self.finish = finish
+        _page = State(initialValue: request == .all ? .welcome : .addWidget)
+        _accessNote = State(initialValue: Self.note(for: PhotoAccess.status))
+    }
+
+    /// Cards lists the cards on offer now.
+    private var cards: [Card] { Card.list(request, asked: accessNote != nil) }
 
     /// Asking is true on the access card until the system prompt has an answer. Apple wants no other
     /// way out of a card that leads to one.
@@ -84,10 +103,6 @@ struct FirstRunView: View {
             }
             .tabViewStyle(.page(indexDisplayMode: cards.count > 1 ? .always : .never))
             .indexViewStyle(.page(backgroundDisplayMode: .always))
-        }
-        .onAppear {
-            page = request == .all ? .welcome : .addWidget
-            accessNote = note(for: model.status)
         }
     }
 
@@ -132,6 +147,7 @@ struct FirstRunView: View {
                 VStack(spacing: 10) {
                     Text(accessNote)
                         .font(.headline)
+                        .multilineTextAlignment(.center)
                     continueButton(from: .access)
                 }
             } else {
@@ -163,22 +179,22 @@ struct FirstRunView: View {
             .controlSize(.large)
     }
 
-    /// AllowPhotos shows the system prompt, reports the answer, then moves on.
+    /// AllowPhotos shows the system prompt and reports the answer.
     private func allowPhotos() {
         Task {
             let status = await model.requestAccessNow()
-            withAnimation { accessNote = note(for: status) }
+            withAnimation { accessNote = Self.note(for: status) }
         }
     }
 
     /// Advance moves to the card after card.
     private func advance(from card: Card) {
-        guard let next = Card(rawValue: card.rawValue + 1), page == card else { return }
-        withAnimation { page = next }
+        guard page == card, let index = cards.firstIndex(of: card), index + 1 < cards.count else { return }
+        withAnimation { page = cards[index + 1] }
     }
 
     /// Note words the answer to the photo prompt, or nil before there is one.
-    private func note(for status: PHAuthorizationStatus) -> String? {
+    private static func note(for status: PHAuthorizationStatus) -> String? {
         switch status {
         case .authorized, .limited: return "All set"
         case .notDetermined: return nil
