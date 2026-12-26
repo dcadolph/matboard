@@ -1,3 +1,4 @@
+import CoreLocation
 import UIKit
 import XCTest
 
@@ -221,6 +222,75 @@ final class ChoosingTests: XCTestCase {
             let changed = zip(before.items, after.items).filter { $0.file != $1.file }.map(\.0.assetID)
             XCTAssertEqual(changed, mat == .bare ? ["p2"] : [], "\(mat)")
         }
+    }
+
+    /// TestLookupFails checks a place that could not be looked up is asked for again later without drawing
+    /// the photo, that a failure stops the run's other lookups, and that a place with no name is final.
+    func testLookupFails() async throws {
+        let store = try makeStore([])
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).pngData { _ in }
+        for age in 1...3 {
+            try store.addKept(KeptPhoto(
+                assetID: "p\(age)", file: "p\(age).png", date: Date(timeIntervalSince1970: Double(age) * 1000),
+                latitude: Double(age), longitude: 0, place: nil, width: 40, height: 40, provisional: false
+            ), data: image)
+        }
+        try hold([1, 2, 3], store)
+        var job = job()
+        job.spec.look.caption = .place
+        var asked: [Double] = []
+        func pass(_ answer: @escaping (Double) throws -> String?) async throws -> Int {
+            asked = []
+            let preparer = Preparer(
+                store: store, calendar: .current, metrics: DeviceMetrics(width: 100, height: 200, scale: 1, isPad: false),
+                clock: { [now] in now }, lookup: { location in
+                    asked.append(location.coordinate.latitude)
+                    return try answer(location.coordinate.latitude)
+                }
+            )
+            let tasks = preparer.plan(job, goal: .full, limit: 99, freeTotal: PoolPlan.totalBytesCap, now: now)
+            return try await preparer.work(job, tasks: tasks, now: now) { _, _ in }
+        }
+        func items() throws -> [PoolItem] { try XCTUnwrap(try store.manifest(job.spec.key)).items }
+        let first = try await pass { if $0 == 3 { return "Austin" } else { throw URLError(.notConnectedToInternet) } }
+        XCTAssertEqual(first, 3)
+        XCTAssertEqual(asked, [3, 2])
+        XCTAssertEqual(try items().map(\.place), ["Austin", nil, nil])
+        XCTAssertEqual(try items().map(\.unnamed), [nil, true, true])
+        let files = try items().map(\.file)
+        let offline = try await pass { _ in throw URLError(.notConnectedToInternet) }
+        XCTAssertEqual(offline, 0)
+        let second = try await pass { $0 == 2 ? nil : "Dallas" }
+        XCTAssertEqual(second, 2)
+        XCTAssertEqual(asked, [2, 1])
+        XCTAssertEqual(try items().map(\.place), ["Austin", nil, "Dallas"])
+        XCTAssertEqual(try items().map(\.unnamed), [nil, nil, nil])
+        XCTAssertEqual(try items().map(\.file), files)
+        let done = try await pass { _ in "Late" }
+        XCTAssertEqual(done, 0)
+    }
+
+    /// TestFilterFails checks a photo whose filter could not be applied is still shown, and drawn again.
+    func testFilterFails() async throws {
+        let store = try makeStore([1, 2])
+        var job = job()
+        job.spec.look.filter = .mono
+        func pass(_ filter: @escaping (PhotoFilter, CGImage) -> CGImage?) async throws -> Int {
+            let preparer = Preparer(
+                store: store, calendar: .current, metrics: DeviceMetrics(width: 100, height: 200, scale: 1, isPad: false),
+                clock: { [now] in now }, filter: filter
+            )
+            let tasks = preparer.plan(job, goal: .full, limit: 99, freeTotal: PoolPlan.totalBytesCap, now: now)
+            return try await preparer.work(job, tasks: tasks, now: now) { _, _ in }
+        }
+        let first = try await pass { _, _ in nil }
+        XCTAssertEqual(first, 2)
+        XCTAssertEqual(try pool(store, job), ["p2", "p1"])
+        let again = try await pass(Renderer.applyFilter)
+        XCTAssertEqual(again, 2)
+        XCTAssertEqual(try pool(store, job), ["p2", "p1"])
+        let done = try await pass(Renderer.applyFilter)
+        XCTAssertEqual(done, 0)
     }
 
     /// TestQuickFillUses checks the widget's own fill uses up only the photos it put in the pool.

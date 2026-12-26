@@ -292,8 +292,12 @@ enum Library {
         }.cgImage
     }
 
-    /// Draw renders a photo with the look at target and encodes it for the pool.
-    static func draw(_ source: CGImage, target: CGSize, look: Look, focusPoint: FocusPoint?) -> ImageFile.Encoded? {
+    /// Draw renders a photo with the look at target and encodes it for the pool. A photo whose filter fails
+    /// is drawn without it and marked unfinished.
+    static func draw(
+        _ source: CGImage, target: CGSize, look: Look, focusPoint: FocusPoint?,
+        filter: (PhotoFilter, CGImage) -> CGImage? = Renderer.applyFilter
+    ) -> ImageFile.Encoded? {
         var focus: FocusArea?
         if look.crops {
             if let point = focusPoint {
@@ -302,9 +306,13 @@ enum Library {
                 focus = Renderer.focusRect(in: source)
             }
         }
-        let image = Renderer.render(source, target: target, look: look, focus: focus)
-        guard let pixels = image.cgImage else { return nil }
-        return ImageFile.encode(pixels)
+        let filtered = look.filter == .original ? source : filter(look.filter, source)
+        var plain = look
+        plain.filter = .original
+        let image = Renderer.render(filtered ?? source, target: target, look: plain, focus: focus)
+        guard let pixels = image.cgImage, var encoded = ImageFile.encode(pixels) else { return nil }
+        encoded.finished = filtered != nil
+        return encoded
     }
 
     /// Write saves an encoded image into a pool under a new name and returns the name.

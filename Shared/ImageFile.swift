@@ -16,6 +16,8 @@ enum ImageFile {
         var data: Data
         /// FileExtension is "heic" or "jpg".
         var fileExtension: String
+        /// Finished is false when the look's filter could not be applied, so the photo is to be drawn again.
+        var finished = true
     }
 
     /// Encode returns the image as HEIC, falling back to JPEG, or nil when neither works.

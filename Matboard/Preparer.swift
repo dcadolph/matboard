@@ -28,13 +28,21 @@ final class Preparer {
 
     /// Log records preparation failures without photo contents.
     private static let log = Logger(subsystem: "com.dcadolph.matboard", category: "prepare")
-    /// Geocoder turns photo locations into place names. It sends the location, never the photo, to Apple.
-    private let geocoder = CLGeocoder()
-    /// GeocodingStopped is set once the geocoder refuses, so one run stops asking.
-    private var geocodingStopped = false
+    /// Lookup turns a photo's location into a place name, or nil when the place has none.
+    private let lookup: (CLLocation) async throws -> String?
+    /// Filter applies a look's filter to a photo.
+    private let filter: (PhotoFilter, CGImage) -> CGImage?
+    /// LookupsStopped is set once a lookup fails, so one run stops asking.
+    private var lookupsStopped = false
 
     /// Init makes a preparer for the given screen.
-    init(store: Store, calendar: Calendar, metrics: DeviceMetrics, clock: @escaping () -> Date = Date.init) {
+    init(
+        store: Store, calendar: Calendar, metrics: DeviceMetrics, clock: @escaping () -> Date = Date.init,
+        lookup: @escaping (CLLocation) async throws -> String? = Preparer.askApple,
+        filter: @escaping (PhotoFilter, CGImage) -> CGImage? = Renderer.applyFilter
+    ) {
+        self.lookup = lookup
+        self.filter = filter
         self.clock = clock
         self.store = store
         self.calendar = calendar
@@ -120,6 +128,20 @@ final class Preparer {
                 item.dayKey = old.dayKey
                 var none = Set<String>()
                 if try save(item, task, forget: &none, job: job, now: now) { done += 1 }
+            case .name(let file):
+                let old = (try? store.manifest(key))?.items.first { $0.file == file }
+                guard let old, let photo = Library.photo(old.assetID, spec: spec, store: store) else { continue }
+                var place = photo.place
+                if place == nil, let location = photo.location {
+                    let answer = await placeName(for: location, cache: &places)
+                    guard answer.final else { continue }
+                    place = answer.name
+                }
+                try change(job, now: now) { pool, _ in
+                    guard let index = pool.items.firstIndex(where: { $0.file == file }) else { return }
+                    (pool.items[index].place, pool.items[index].unnamed) = (place, nil)
+                }
+                done += 1
             case .append(let day), .replace(_, let day):
                 while !Task.isCancelled, let next = choices[day ?? ""]?.photos.popLast() {
                     guard var item = try await prepare(next.photo, job: job, focus: focus, places: &places)
@@ -148,16 +170,19 @@ final class Preparer {
     ) async throws -> PoolItem? {
         let target = target(job)
         guard let source = await Library.load(photo, target: target, store: store),
-              let encoded = Library.draw(source, target: target, look: job.spec.look, focusPoint: focus[photo.id])
+              let encoded = Library.draw(source, target: target, look: job.spec.look, focusPoint: focus[photo.id], filter: filter)
         else { return nil }
         var place = photo.place
+        var named = true
         if place == nil, job.spec.look.caption.showsPlace, let location = photo.location {
-            place = await placeName(for: location, cache: &places)
+            (place, named) = await placeName(for: location, cache: &places)
         }
         return PoolItem(
             assetID: photo.id, file: try Library.write(encoded, key: job.spec.key, store: store), date: photo.date,
-            place: place, dayKey: nil, stamp: Library.stamp(photo, look: job.spec.look, target: target, focus: focus),
-            bytes: encoded.data.count
+            place: place, dayKey: nil, stamp: Library.stamp(
+                photo, look: job.spec.look, target: target, focus: focus, quick: !encoded.finished
+            ),
+            bytes: encoded.data.count, unnamed: named ? nil : true
         )
     }
 
@@ -279,24 +304,37 @@ final class Preparer {
         }
     }
 
-    /// PlaceName returns a short place name for a location, from the cache when it can.
-    private func placeName(for location: CLLocation, cache: inout [String: String]) async -> String? {
+    /// PlaceName returns a short place name for a location, from the cache when it can, and whether that is
+    /// the final answer. A lookup that fails ends lookups for this run and is tried again in a later one.
+    private func placeName(
+        for location: CLLocation, cache: inout [String: String]
+    ) async -> (name: String?, final: Bool) {
         let key = Library.placeKey(
             latitude: location.coordinate.latitude, longitude: location.coordinate.longitude
         )
-        if let known = cache[key] { return known }
-        guard !geocodingStopped else { return nil }
+        if let known = cache[key] { return (known, true) }
+        guard !lookupsStopped else { return (nil, false) }
         do {
-            let marks = try await geocoder.reverseGeocodeLocation(location)
-            guard let mark = marks.first else { return nil }
+            let name = try await lookup(location)
+            cache[key] = name
+            return (name, true)
+        } catch {
+            lookupsStopped = true
+            Self.log.notice("place lookups stopped for this run: \(error.localizedDescription, privacy: .public)")
+            return (nil, false)
+        }
+    }
+
+    /// AskApple turns a photo's location into a place name, or nil when the place has none. It sends the
+    /// location, never the photo, to Apple.
+    static func askApple(_ location: CLLocation) async throws -> String? {
+        do {
+            guard let mark = try await CLGeocoder().reverseGeocodeLocation(location).first else { return nil }
             let name = [mark.locality ?? mark.name, mark.administrativeArea ?? mark.country]
                 .compactMap { $0 }
                 .joined(separator: ", ")
-            cache[key] = name
-            return name
-        } catch {
-            geocodingStopped = true
-            Self.log.notice("geocoding stopped for this run: \(error.localizedDescription, privacy: .public)")
+            return name.isEmpty ? nil : name
+        } catch CLError.geocodeFoundNoResult {
             return nil
         }
     }

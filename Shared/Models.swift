@@ -263,6 +263,8 @@ struct PoolItem: Codable, Hashable, Sendable {
     /// Fresh is true for a photo that was new when it joined a newest-first pool. It went in right after
     /// the photo on screen, so it is out of date order.
     var fresh: Bool? = nil
+    /// Unnamed is true when looking up the photo's place failed, so it is to be looked up again.
+    var unnamed: Bool? = nil
 }
 
 /// PoolManifest lists a pool's prepared photos.

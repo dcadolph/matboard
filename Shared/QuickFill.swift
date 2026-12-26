@@ -124,7 +124,7 @@ enum QuickFill {
                 assetID: photo.id, file: file, date: photo.date, place: photo.place, dayKey: dayKey,
                 stamp: Library.stamp(
                     photo, look: spec.look, target: target, focus: focus,
-                    quick: (showsPlace && photo.place == nil) || !loaded.full
+                    quick: (showsPlace && photo.place == nil) || !loaded.full || !encoded.finished
                 ),
                 bytes: encoded.data.count
             ))

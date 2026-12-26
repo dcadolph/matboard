@@ -37,12 +37,14 @@ enum PoolPlan {
         case replace(file: String, day: String?)
         /// Drop removes a photo without a replacement.
         case drop(file: String)
+        /// Name looks up an existing photo's place again, without drawing it.
+        case name(file: String)
 
         /// NeedsNewPhoto reports whether the task needs a photo chosen from the source.
         var needsNewPhoto: Bool {
             switch self {
             case .append, .replace: return true
-            case .redraw, .drop: return false
+            case .redraw, .drop, .name: return false
             }
         }
 
@@ -50,7 +52,7 @@ enum PoolPlan {
         var day: String? {
             switch self {
             case .append(let day), .replace(_, let day): return day
-            case .redraw, .drop: return nil
+            case .redraw, .drop, .name: return nil
             }
         }
     }
@@ -136,6 +138,12 @@ enum PoolPlan {
         return Array(tasks.prefix(limit))
     }
 
+    /// Names returns the lookups to try again. They come last, since they may well fail again, and leave out
+    /// photos to be drawn again, which look up their own.
+    private static func names(_ items: [PoolItem], stale: Set<String>) -> [Task] {
+        items.filter { $0.unnamed == true && !stale.contains($0.file) }.map { .name(file: $0.file) }
+    }
+
     /// Plain plans a pool that is not On This Day.
     private static func plain(items: [PoolItem], goal: Goal, stale: Set<String>, shown: Shown, room: Int) -> [Task] {
         let space = max(0, min(room, cap - items.count))
@@ -145,6 +153,7 @@ enum PoolPlan {
         case .full:
             let old = oldestShownFirst(items.indices.filter { stale.contains(items[$0].file) }, shown: shown)
             return old.map { .redraw(file: items[$0].file) } + Array(repeating: .append(day: nil), count: space)
+                + names(items, stale: stale)
         case .roll:
             let used = items.indices.filter { shown.last[$0] != nil && !shown.current.contains($0) }
             return oldestShownFirst(used, shown: shown).map { .replace(file: items[$0].file, day: nil) }
@@ -173,6 +182,7 @@ enum PoolPlan {
             let old = items.filter { window.contains($0.dayKey ?? "") && stale.contains($0.file) }
             let new = arrivals(cap)
             return old.map { .redraw(file: $0.file) } + new + passed.dropFirst(new.count).map { .drop(file: $0) }
+                + names(items.filter { window.contains($0.dayKey ?? "") }, stale: stale)
         case .roll:
             guard let today = days.first else { return [] }
             let used = items.indices.filter {
