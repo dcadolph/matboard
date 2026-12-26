@@ -69,6 +69,8 @@ struct FirstRunView: View {
     @State private var page: Card
     /// AccessNote reports the answer to the photo prompt.
     @State private var accessNote: String?
+    /// Answered is true from the answer to the prompt until its note was scrolled into view.
+    @State private var answered = false
 
     /// Init opens the cards on the first one the request asks for.
     init(request: CardsRequest, finish: @escaping () -> Void) {
@@ -85,7 +87,23 @@ struct FirstRunView: View {
     /// way out of a card that leads to one.
     private var asking: Bool { page == .access && accessNote == nil }
 
+    /// TypeSize is the text size. At the accessibility sizes the pictures make room for the words.
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// NoteID finds the answer to the photo prompt in its card.
+    private static let noteID = "note"
+    /// DotsHeight keeps a card's text clear of the page dots.
+    private static let dotsHeight: CGFloat = 48
+
     var body: some View {
+        GeometryReader { screen in
+            layout(height: screen.size.height)
+        }
+    }
+
+    /// Layout stacks Skip, the cards, and the button of the card on screen. The button stays put while a card
+    /// scrolls. Height is the height of it all.
+    private func layout(height: CGFloat) -> some View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
@@ -98,33 +116,58 @@ struct FirstRunView: View {
             }
             TabView(selection: $page) {
                 ForEach(cards) { card in
-                    cardView(card).tag(card)
+                    cardView(card, picture: min(300, height * 0.38)).tag(card)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: cards.count > 1 ? .always : .never))
             .indexViewStyle(.page(backgroundDisplayMode: .always))
+            button(page)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .padding(.vertical, 12)
         }
     }
 
-    /// CardView lays out one card: picture, title, text, then its buttons.
-    private func cardView(_ card: Card) -> some View {
-        VStack(spacing: 18) {
-            picture(card)
+    /// CardView lays out one card: picture, title, and text, which scroll when they do not fit.
+    private func cardView(_ card: Card, picture height: CGFloat) -> some View {
+        ScrollViewReader { scroller in
+            ScrollView {
+                VStack(spacing: 18) {
+                    if !typeSize.isAccessibilitySize {
+                        picture(card)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: height)
+                    }
+                    Text(card.title)
+                        .font(.title2.weight(.bold))
+                        .multilineTextAlignment(.center)
+                    Text(card.text)
+                        .font(.body)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if card == .access, let accessNote {
+                        Text(accessNote)
+                            .font(.headline)
+                            .multilineTextAlignment(.center)
+                            .id(Self.noteID)
+                    }
+                }
+                .padding(.horizontal, 28)
+                .padding(.bottom, 8)
+                .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
-                .frame(height: 300)
-            Text(card.title)
-                .font(.title2.weight(.bold))
-                .multilineTextAlignment(.center)
-            Text(card.text)
-                .font(.body)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            buttons(card)
-            Spacer(minLength: 48)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .task(id: accessNote) {
+                // At large text the answer is below the fold. The later cards join with it, which can draw this
+                // card again from its top, so scroll once that is over.
+                guard card == .access, answered, (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+                withAnimation { scroller.scrollTo(Self.noteID, anchor: .bottom) }
+                answered = false
+            }
         }
-        .padding(.horizontal, 28)
-        .frame(maxWidth: 560)
+        .padding(.bottom, cards.count > 1 ? Self.dotsHeight : 0)
     }
 
     /// Picture draws a card's illustration.
@@ -138,51 +181,24 @@ struct FirstRunView: View {
         }
     }
 
-    /// Buttons draws a card's actions.
+    /// Button is the action of the card on screen.
     @ViewBuilder
-    private func buttons(_ card: Card) -> some View {
-        switch card {
-        case .access:
-            if let accessNote {
-                VStack(spacing: 10) {
-                    Text(accessNote)
-                        .font(.headline)
-                        .multilineTextAlignment(.center)
-                    continueButton(from: .access)
-                }
-            } else {
-                Button("Continue") { allowPhotos() }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                    .accessibilityIdentifier(AccessCard.askIdentifier)
-            }
-        case .makeItYours:
-            doneButton
-        case .addWidget where cards.count == 1:
-            doneButton
-        case .welcome, .addWidget:
-            continueButton(from: card)
+    private func button(_ card: Card) -> some View {
+        if asking {
+            Button("Continue") { allowPhotos() }
+                .accessibilityIdentifier(AccessCard.askIdentifier)
+        } else if card == cards.last {
+            Button("Done", action: finish)
+        } else {
+            Button("Continue") { advance(from: card) }
         }
-    }
-
-    /// ContinueButton moves to the card after card.
-    private func continueButton(from card: Card) -> some View {
-        Button("Continue") { advance(from: card) }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-    }
-
-    /// DoneButton closes the cards.
-    private var doneButton: some View {
-        Button("Done", action: finish)
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
     }
 
     /// AllowPhotos shows the system prompt and reports the answer.
     private func allowPhotos() {
         Task {
             let status = await model.requestAccessNow()
+            answered = true
             withAnimation { accessNote = Self.note(for: status) }
         }
     }
