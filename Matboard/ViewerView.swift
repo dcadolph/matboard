@@ -80,7 +80,7 @@ struct ViewerView: View {
                 symbol(photo.favorite ? "heart.fill" : "heart", enabled: photo.inLibrary)
             }
             .accessibilityLabel(photo.favorite ? "Remove from Favorites" : "Add to Favorites")
-            .accessibilityHint(photo.inLibrary ? "" : "This photo isn't in Photos.")
+            .accessibilityHint(photo.inLibrary ? "" : "Matboard can't see this photo in Photos.")
             .disabled(!photo.inLibrary)
             share
             Button {
