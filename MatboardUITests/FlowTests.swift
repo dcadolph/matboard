@@ -169,11 +169,11 @@ final class FlowTests: UITestCase {
         app.swipeLeft()
         XCTAssertTrue(app.staticTexts["Choose your photos."].waitForExistence(timeout: 3))
         snap(app, "2-card-access")
-        let allow = app.buttons["Allow Photos"]
-        if allow.exists {
-            allow.tap()
-            allowPhotos()
-        }
+        guard let allow = askButton(app) else { return XCTFail("no Continue button") }
+        XCTAssertEqual(allow.label, "Continue")
+        XCTAssertFalse(app.buttons["Skip"].exists, "a way out before the prompt")
+        allow.tap()
+        XCTAssertTrue(allowPhotos(), "no prompt")
         XCTAssertTrue(app.staticTexts["All set"].waitForExistence(timeout: 8))
         snap(app, "2b-card-access-answered")
         tapContinue(app)
@@ -185,7 +185,7 @@ final class FlowTests: UITestCase {
         snap(app, "4-card-make-it-yours")
         app.buttons["Done"].tap()
         XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Choose photos"].exists)
+        XCTAssertFalse(app.buttons["photo-access"].exists)
         sleep(3)
         snap(app, "5-widgets")
 
@@ -198,6 +198,12 @@ final class FlowTests: UITestCase {
         app.tabBars.buttons["Presets"].tap()
         snap(app, "8-presets-empty")
         app.buttons["New preset"].tap()
+        let note = keptLine(app, "To find a place name, Matboard sends the photo's location to Apple.")
+        XCTAssertFalse(note.exists)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Caption'")).firstMatch.tap()
+        app.buttons["Place"].tap()
+        XCTAssertTrue(note.waitForExistence(timeout: 3), "nothing says the location is sent")
+        snap(app, "8b-preset-place")
         app.buttons["Cancel"].tap()
 
         app.terminate()

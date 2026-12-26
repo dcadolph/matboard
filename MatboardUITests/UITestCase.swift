@@ -55,9 +55,17 @@ class UITestCase: XCTestCase {
         return true
     }
 
+    /// AskButton returns the button on screen that shows the photo prompt. The Widgets tab behind a card or
+    /// an editor has one too.
+    func askButton(_ app: XCUIApplication) -> XCUIElement? {
+        app.buttons.matching(identifier: "photo-access").allElementsBoundByIndex.first { $0.isHittable }
+    }
+
     /// DismissKeyboardTip closes the one-time keyboard tip that covers the screen on a fresh device.
     func dismissKeyboardTip(_ app: XCUIApplication) {
-        let tip = app.buttons["Continue"]
+        let tip = app.buttons.matching(
+            NSPredicate(format: "label == 'Continue' AND identifier != 'photo-access'")
+        ).firstMatch
         if tip.waitForExistence(timeout: 2) {
             tip.tap()
         }
@@ -119,10 +127,10 @@ class UITestCase: XCTestCase {
         app.launchArguments = ["-seenFirstRun", "YES"] + arguments
         app.launch()
         XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 20))
-        if app.buttons["Choose photos"].waitForExistence(timeout: 2) {
-            app.buttons["Choose photos"].tap()
+        if app.buttons["photo-access"].waitForExistence(timeout: 2) {
+            app.buttons["photo-access"].tap()
             allowPhotos()
-            XCTAssertTrue(app.buttons["Choose photos"].waitForNonExistence(timeout: 10), "no photo access")
+            XCTAssertTrue(app.buttons["photo-access"].waitForNonExistence(timeout: 10), "no photo access")
         }
         return app
     }

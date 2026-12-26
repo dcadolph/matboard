@@ -15,10 +15,13 @@ struct AccessCard: Equatable {
         var title: String {
             switch self {
             case .openSettings: return "Open Settings"
-            case .ask: return "Allow Photos"
+            case .ask: return "Continue"
             }
         }
     }
+
+    /// AskIdentifier marks each button that shows the system prompt, for UI tests.
+    static let askIdentifier = "photo-access"
 
     /// Text is the reason and what to do about it.
     var text: String
@@ -31,7 +34,8 @@ struct AccessCard: Equatable {
         case .authorized, .limited:
             return nil
         case .notDetermined:
-            text = "Matboard hasn't asked to see your photos yet. Allow access to show this set in your widgets."
+            text = "Matboard can't show this set in your widgets until it can see your photos. Tap Continue, and your"
+                + " \(device) will ask."
             action = .ask
         case .restricted:
             text = "Photo access is turned off by a restriction on this \(device), so widgets can't show this set."
@@ -46,6 +50,15 @@ struct AccessCard: Equatable {
         count == 1
             ? "1 photo picked. Matboard can't show it yet."
             : "\(count) photos picked. Matboard can't show them yet."
+    }
+}
+
+/// PlaceWords is what the app says about looking up place names.
+enum PlaceWords {
+    /// Note says what is sent for a place caption, or is nil when the caption shows no place.
+    static func note(_ caption: CaptionMode, device: String = deviceName) -> String? {
+        guard caption.showsPlace else { return nil }
+        return "To find a place name, Matboard sends the photo's location to Apple. The photo stays on this \(device)."
     }
 }
 

@@ -16,7 +16,7 @@ final class AccessFlowTests: UITestCase {
 
     /// Deny taps the access card's button and answers no.
     private func deny(_ app: XCUIApplication) {
-        app.buttons["Choose photos"].tap()
+        app.buttons["photo-access"].tap()
         // XCTest answers a prompt that interrupts it with no, so the answer may already be in.
         let button = springboard.buttons["Don’t Allow"]
         if button.waitForExistence(timeout: 5) { button.tap() }
@@ -62,12 +62,12 @@ final class AccessFlowTests: UITestCase {
         sleep(2)
     }
 
-    /// TestNeverAsked checks no prompt shows by itself, and that Allow Photos in the editor fills it
+    /// TestNeverAsked checks no prompt shows by itself, and that Continue in the editor fills it
     /// in place.
     func testNeverAsked() {
         let app = launch(TestSwitch.resetSets)
         checkNoPrompt("at launch")
-        XCTAssertTrue(app.buttons["Choose photos"].exists)
+        XCTAssertTrue(app.buttons["photo-access"].exists)
         app.swipeDown()
         checkNoPrompt("on pull to refresh")
         app.tabBars.buttons["Presets"].tap()
@@ -80,9 +80,11 @@ final class AccessFlowTests: UITestCase {
         checkNoPrompt("in a new set")
         XCTAssertTrue(app.staticTexts["2 photos picked. Matboard can't show them yet."].waitForExistence(timeout: 5))
         snap(app, "never-asked")
-        app.buttons["Allow Photos"].tap()
+        let ask = askButton(app)
+        XCTAssertEqual(ask?.label, "Continue")
+        ask?.tap()
         XCTAssertTrue(allowPhotos(), "no prompt")
-        XCTAssertTrue(app.buttons["Allow Photos"].waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["photo-access"].waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["2 photos"].exists)
         XCTAssertFalse(keptLine(app, "2 photos picked").exists)
         snap(app, "just-allowed")
@@ -97,7 +99,7 @@ final class AccessFlowTests: UITestCase {
         app.launch()
         XCTAssertTrue(app.buttons["Skip"].waitForExistence(timeout: 20))
         app.buttons["Skip"].tap()
-        XCTAssertTrue(app.buttons["Choose photos"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["photo-access"].waitForExistence(timeout: 5))
         checkNoPrompt("after Skip")
     }
 
@@ -157,7 +159,7 @@ final class AccessFlowTests: UITestCase {
         app.launchArguments = ["-seenFirstRun", "YES"]
         app.launch()
         XCTAssertTrue(app.navigationBars["Draft"].waitForExistence(timeout: 20))
-        XCTAssertTrue(app.staticTexts["2 photos"].exists)
+        XCTAssertTrue(app.staticTexts["2 photos"].waitForExistence(timeout: 5))
         XCTAssertFalse(keptLine(app, "Matboard can't see your photos.").exists)
         snap(app, "draft-back")
         app.terminate()

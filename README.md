@@ -1,6 +1,6 @@
 # Matboard
 
-A free photo widget for iPhone and iPad, with no ads and no tracking. Each widget picks its own photos and its own look, and your photos never leave your device.
+A free photo widget for iPhone and iPad, with no ads and no tracking. Each widget picks its own photos and its own look, and your photos are never uploaded. If you turn on place captions, Apple looks up the place name from the photo's location.
 
 ## What it does
 

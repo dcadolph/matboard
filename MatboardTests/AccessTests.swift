@@ -21,7 +21,8 @@ final class AccessTests: XCTestCase {
             (.denied, denied, .openSettings), // Test 2: Denied.
             ( // Test 3: Never asked.
                 .notDetermined,
-                "Matboard hasn't asked to see your photos yet. Allow access to show this set in your widgets.", .ask
+                "Matboard can't show this set in your widgets until it can see your photos. Tap Continue, and your iPad"
+                    + " will ask.", .ask
             ),
             ( // Test 4: Restricted, which the owner cannot change.
                 .restricted,
@@ -35,6 +36,32 @@ final class AccessTests: XCTestCase {
         }
         XCTAssertEqual(AccessCard.picked(1), "1 photo picked. Matboard can't show it yet.")
         XCTAssertEqual(AccessCard.picked(3), "3 photos picked. Matboard can't show them yet.")
+    }
+
+    /// TestPlaceNote checks the preset editor says a location is sent exactly when a caption shows a place.
+    func testPlaceNote() {
+        let note = "To find a place name, Matboard sends the photo's location to Apple. The photo stays on this iPad."
+        let tests: [(caption: CaptionMode, want: String?)] = [(.off, nil), (.date, nil), (.place, note), (.both, note)]
+        for test in tests {
+            XCTAssertEqual(PlaceWords.note(test.caption, device: "iPad"), test.want, "\(test.caption)")
+        }
+    }
+
+    /// TestPrivacyFiles checks what the built app tells Apple: why it reads its own settings, and the
+    /// words of the photo prompt.
+    func testPrivacyFiles() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
+        let file = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil)
+        let types = try XCTUnwrap((file as? [String: Any])?["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        let reasons = types.first {
+            $0["NSPrivacyAccessedAPIType"] as? String == "NSPrivacyAccessedAPICategoryUserDefaults"
+        }?["NSPrivacyAccessedAPITypeReasons"] as? [String]
+        XCTAssertEqual(reasons, ["CA92.1"])
+        XCTAssertEqual(
+            Bundle.main.object(forInfoDictionaryKey: "NSPhotoLibraryUsageDescription") as? String,
+            "Matboard shows your photos in its widgets, and marks a photo as a favorite when you tap the heart. It"
+                + " never uploads your photos."
+        )
     }
 
     /// TestKeepLine checks the line under the Keep switch, which never reads "0 photos kept".

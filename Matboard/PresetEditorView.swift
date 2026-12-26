@@ -15,7 +15,7 @@ struct PresetEditorView: View {
                 Section("Name") {
                     TextField("Gallery, Postcard, Darkroom", text: $preset.name)
                 }
-                Section("Look") {
+                Section {
                     Picker("Framing", selection: $preset.look.fill) {
                         ForEach(FillMode.allCases, id: \.self) { Text(name($0)).tag($0) }
                     }
@@ -28,6 +28,10 @@ struct PresetEditorView: View {
                     Picker("Caption", selection: $preset.look.caption) {
                         ForEach(CaptionMode.allCases, id: \.self) { Text(name($0)).tag($0) }
                     }
+                } header: {
+                    Text("Look")
+                } footer: {
+                    if let note = PlaceWords.note(preset.look.caption) { Text(note) }
                 }
             }
             .navigationTitle(preset.name.isEmpty ? "New preset" : preset.name)

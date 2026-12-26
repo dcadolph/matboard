@@ -473,6 +473,7 @@ extension SetEditorView {
                         openSettings()
                     }
                 }
+                .accessibilityIdentifier(action == .ask ? AccessCard.askIdentifier : "")
             }
         }
     }

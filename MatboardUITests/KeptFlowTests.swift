@@ -178,11 +178,11 @@ final class KeptFlowTests: UITestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-seenFirstRun", "YES"]
         app.launch()
-        app.buttons["Choose photos"].tap()
+        app.buttons["photo-access"].tap()
         press(springboard, "Limit Access")
         tapCenter(waitForPickerCells(app)[0])
         tapCenter(app.buttons["Done"].firstMatch)
-        XCTAssertTrue(app.buttons["Choose photos"].waitForNonExistence(timeout: 10), "no photo access")
+        XCTAssertTrue(app.buttons["photo-access"].waitForNonExistence(timeout: 10), "no photo access")
         return app
     }
 

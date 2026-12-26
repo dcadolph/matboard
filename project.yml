@@ -27,7 +27,7 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         ITSAppUsesNonExemptEncryption: false
-        NSPhotoLibraryUsageDescription: Matboard shows the photos you choose in your widgets. Your photos never leave your device.
+        NSPhotoLibraryUsageDescription: Matboard shows your photos in its widgets, and marks a photo as a favorite when you tap the heart. It never uploads your photos.
         PHPhotoLibraryPreventAutomaticLimitedAccessAlert: true
         BGTaskSchedulerPermittedIdentifiers:
           - com.dcadolph.matboard.refresh

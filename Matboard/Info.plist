@@ -39,7 +39,7 @@
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Matboard shows the photos you choose in your widgets. Your photos never leave your device.</string>
+	<string>Matboard shows your photos in its widgets, and marks a photo as a favorite when you tap the heart. It never uploads your photos.</string>
 	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
 	<true/>
 	<key>UIBackgroundModes</key>

@@ -128,8 +128,9 @@ struct WidgetsTab: View {
             }
         case .notDetermined:
             Section {
-                Text("Matboard needs your photos to fill your widgets. They stay on this device.")
-                Button("Choose photos") { model.requestAccess() }
+                Text("Matboard fills your widgets with your photos. Tap Continue, and your \(deviceName) will ask what it may see.")
+                Button("Continue") { model.requestAccess() }
+                    .accessibilityIdentifier(AccessCard.askIdentifier)
             } header: {
                 Text("Photo access")
             }

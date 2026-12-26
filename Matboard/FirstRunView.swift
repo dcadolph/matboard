@@ -36,9 +36,9 @@ enum Card: Int, CaseIterable, Identifiable {
     var text: String {
         switch self {
         case .welcome:
-            return "Matboard puts your own photos on your Home Screen and changes them through the day. Free, no ads, nothing leaves your phone."
+            return "Matboard puts your own photos on your Home Screen and changes them through the day. It's free, has no ads, and never uploads your photos."
         case .access:
-            return "Matboard needs access to your photos to fill its widgets. You can allow all of them or only the ones you pick."
+            return "Matboard needs to see your photos to fill its widgets. You can share all of them or only some. Your \(deviceName) will ask you next."
         case .addWidget:
             return "Touch and hold an empty spot on your Home Screen, tap Edit, then Add Widget, and choose Matboard. A new widget already shows your photos, so there's nothing else to set up."
         case .makeItYours:
@@ -62,12 +62,20 @@ struct FirstRunView: View {
     /// Cards lists the cards this request shows.
     private var cards: [Card] { request == .addWidgetOnly ? [.addWidget] : Card.allCases }
 
+    /// Asking is true on the access card until the system prompt has an answer. Apple wants no other
+    /// way out of a card that leads to one.
+    private var asking: Bool { page == .access && accessNote == nil }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Spacer()
-                Button("Skip", action: finish)
-                    .padding()
+                if asking {
+                    // Holds the row's height, so the card does not jump when Skip comes back.
+                    Text("Skip").padding().hidden()
+                } else {
+                    Button("Skip", action: finish).padding()
+                }
             }
             TabView(selection: $page) {
                 ForEach(cards) { card in
@@ -127,13 +135,10 @@ struct FirstRunView: View {
                     continueButton(from: .access)
                 }
             } else {
-                VStack(spacing: 10) {
-                    Button("Allow Photos") { allowPhotos() }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                    Button("Not now") { advance(from: .access) }
-                        .font(.subheadline)
-                }
+                Button("Continue") { allowPhotos() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .accessibilityIdentifier(AccessCard.askIdentifier)
             }
         case .makeItYours:
             doneButton
@@ -177,7 +182,7 @@ struct FirstRunView: View {
         switch status {
         case .authorized, .limited: return "All set"
         case .notDetermined: return nil
-        default: return "You can allow photos later in Settings"
+        default: return "You can turn on photo access later in Settings."
         }
     }
 }
