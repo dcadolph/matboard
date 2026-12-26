@@ -80,11 +80,13 @@ enum MissingWords {
 /// deleted one while the Hidden album is locked, which it is by default, so no sentence claims to know.
 enum KeptWords {
     /// Promise says under the Keep switch what keeping a copy means.
-    static let promise = "These stay in Matboard, and can show in widgets, even if you delete or hide them in Photos."
-        + " To stop showing one, remove it from this set."
+    static let promise = "Matboard keeps smaller copies, sized for widgets. They can still show in widgets if you"
+        + " delete or hide the photos in Photos. To stop showing one, remove it from this set. The copies aren't backups,"
+        + " and deleting Matboard deletes them."
     /// Storage says the same on the Storage page.
-    static let storage = "Photos you asked Matboard to keep. They stay, and can show in widgets, even if you delete or"
-        + " hide them in Photos."
+    static let storage = "Smaller copies, sized for widgets, from sets you asked Matboard to keep. They stay, and can"
+        + " show in widgets, even if you delete or hide the photos in Photos. They aren't backups, and deleting Matboard"
+        + " deletes them."
 
     /// OnlyHere explains photos that only Matboard still has. Whole is true with full access.
     static func onlyHere(_ count: Int, whole: Bool) -> String {

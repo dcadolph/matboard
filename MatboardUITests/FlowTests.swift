@@ -98,6 +98,28 @@ final class FlowTests: UITestCase {
         checkNotSaved(app, "preset", editor: "New preset")
     }
 
+    /// TestLargeKeepWords takes pictures of the text under the Keep switch and on the Storage page at the
+    /// largest text size, where both must scroll and not be cut.
+    func testLargeKeepWords() {
+        var app = open(TestSwitch.resetSets)
+        startSet(app, "Large") { Array($0.prefix(1)) }
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.buttons["Large, 1 photo"].waitForExistence(timeout: 5))
+        app.terminate()
+
+        app = open("-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL")
+        app.tabBars.buttons["Sets"].tap()
+        app.staticTexts["Large"].tap()
+        XCTAssertTrue(app.navigationBars["Large"].waitForExistence(timeout: 5))
+        let keep = app.switches.firstMatch
+        reach(app, keep)
+        XCTAssertTrue(keep.label.hasSuffix("and deleting Matboard deletes them."), keep.label)
+        for part in 1...3 {
+            snap(app, "large-keep-\(part)")
+            app.swipeUp(velocity: .slow)
+        }
+    }
+
     /// TestSaveAndQuit checks that a set is there after Save and quitting at once while a photo is
     /// being copied, both new and changed, and that the next launch makes the copies.
     func testSaveAndQuit() {

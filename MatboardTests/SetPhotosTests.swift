@@ -82,8 +82,15 @@ final class SetPhotosTests: XCTestCase {
         )
         XCTAssertEqual(
             KeptWords.promise,
-            "These stay in Matboard, and can show in widgets, even if you delete or hide them in Photos. To stop "
-                + "showing one, remove it from this set."
+            "Matboard keeps smaller copies, sized for widgets. They can still show in widgets if you delete or hide the "
+                + "photos in Photos. To stop showing one, remove it from this set. The copies aren't backups, and "
+                + "deleting Matboard deletes them."
+        )
+        XCTAssertEqual(
+            KeptWords.storage,
+            "Smaller copies, sized for widgets, from sets you asked Matboard to keep. They stay, and can show in "
+                + "widgets, even if you delete or hide the photos in Photos. They aren't backups, and deleting Matboard "
+                + "deletes them."
         )
     }
 
