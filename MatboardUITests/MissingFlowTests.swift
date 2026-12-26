@@ -29,6 +29,7 @@ final class MissingFlowTests: UITestCase {
         flipKeep(app)
         XCTAssertTrue(keptLine(app, "2 photos kept").waitForExistence(timeout: 20))
         app.buttons["Save"].tap()
+        XCTAssertTrue(app.buttons["Beach, 2 photos"].waitForExistence(timeout: 10))
 
         app = reopen(app, TestSwitch.missSome, row: "Beach, 2 photos")
         let words = app.staticTexts["2 photos in this set can't be found in Photos. They may have been deleted."]

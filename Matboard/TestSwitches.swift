@@ -29,6 +29,9 @@ enum TestSwitches {
     /// BreakPresets damages the saved list of presets.
     static let breakPresets = "--break-presets"
 
+    /// HideOne makes the first photo of the first set count as hidden in Photos.
+    static let hideOne = "--hide-one"
+
     /// On reports whether the app was launched with a switch.
     static func on(_ name: String) -> Bool {
         #if DEBUG
@@ -50,6 +53,7 @@ enum TestSwitches {
         for (argument, kind) in [(breakSets, Problem.Kind.set), (breakPresets, .preset)] where on(argument) {
             try? store.save("broken", "config/\(kind.file).json")
         }
+        if on(hideOne), let id = (try? store.sets())?.first?.items.first?.assetID { Library.alsoHidden = [id] }
         if on(addPhoto) {
             Task { await savePhoto(CGSize(width: 4032, height: 3024)) }
         }

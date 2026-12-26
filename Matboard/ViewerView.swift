@@ -9,8 +9,8 @@ struct ViewerView: View {
     @Environment(\.dismiss) private var dismiss
     /// Target is the photo the viewer opened on.
     var target: ViewerTarget
-    /// Items are the pool's photos in display order.
-    @State private var items: [PoolItem] = []
+    /// Photos are the identifiers of the pool's photos in display order, without hidden ones.
+    @State private var photos: [String] = []
     /// Position is the photo on screen.
     @State private var position = 0
     /// Image is the loaded photo.
@@ -67,7 +67,7 @@ struct ViewerView: View {
                     Image(systemName: "forward.fill")
                 }
                 .accessibilityLabel("Next photo")
-                .disabled(items.count < 2)
+                .disabled(photos.count < 2)
             }
             .font(.title2)
             .foregroundStyle(.white)
@@ -77,9 +77,11 @@ struct ViewerView: View {
             .padding(.bottom, 24)
         }
         .task {
-            items = (try? model.store.manifest(target.poolKey))?.items ?? []
-            position = items.firstIndex(where: { $0.assetID == target.assetID }) ?? 0
-            await show(assetID: items.isEmpty ? target.assetID : items[position].assetID)
+            let pool = (try? model.store.manifest(target.poolKey))?.items.map(\.assetID) ?? []
+            photos = Library.unhidden(pool.isEmpty ? [target.assetID] : pool)
+            guard !photos.isEmpty else { return dismiss() }
+            position = photos.firstIndex(of: target.assetID) ?? 0
+            await show(assetID: photos[position])
         }
     }
 
@@ -96,18 +98,17 @@ struct ViewerView: View {
 
     /// Next shows the pool's next photo and moves the widget on with it.
     private func next() {
-        guard items.count > 1 else { return }
-        position = (position + 1) % items.count
+        guard photos.count > 1 else { return }
+        position = (position + 1) % photos.count
         try? model.store.advance(target.poolKey)
         WidgetCenter.shared.reloadTimelines(ofKind: WidgetKinds.photo)
-        let assetID = items[position].assetID
+        let assetID = photos[position]
         Task { await show(assetID: assetID) }
     }
 
     /// ToggleFavorite flips the photo's favorite flag in Photos.
     private func toggleFavorite() {
-        let assetID = items.isEmpty ? target.assetID : items[position].assetID
-        guard let asset = Library.asset(assetID) else { return }
+        guard photos.indices.contains(position), let asset = Library.asset(photos[position]) else { return }
         let wanted = !favorite
         PHPhotoLibrary.shared().performChanges {
             PHAssetChangeRequest(for: asset).isFavorite = wanted

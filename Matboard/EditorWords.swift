@@ -76,6 +76,16 @@ enum MissingWords {
     static func count(_ count: Int) -> String { count == 1 ? "1 photo" : "\(count) photos" }
 }
 
+/// HiddenWords is what the editor says about photos in a set that are hidden in Photos.
+enum HiddenWords {
+    /// Some says how many photos are hidden, and that widgets leave them out.
+    static func some(_ count: Int) -> String {
+        count == 1
+            ? "1 photo in this set is hidden in Photos, so widgets don't show it."
+            : "\(count) photos in this set are hidden in Photos, so widgets don't show them."
+    }
+}
+
 /// KeepLine is the line under the Keep switch: how copying is going, or what is kept and why the
 /// rest is not.
 enum KeepLine {

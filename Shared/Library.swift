@@ -109,22 +109,42 @@ enum Library {
         options.includeHiddenAssets = true
         var found: [String: Bool] = [:]
         PhotoAccess.assets(ids: ids, options).enumerateObjects { asset, _, _ in
-            found[asset.localIdentifier] = asset.isHidden
+            found[asset.localIdentifier] = isHidden(asset)
         }
         return found
+    }
+
+    #if DEBUG
+    /// AlsoHidden holds photos that tests treat as hidden. A photo hidden for real cannot stand in: by
+    /// default iOS locks the Hidden album and then tells apps nothing about the photos in it.
+    nonisolated(unsafe) static var alsoHidden: Set<String> = []
+    #endif
+
+    /// IsHidden reports whether the owner hid a photo in Photos.
+    static func isHidden(_ asset: PHAsset) -> Bool {
+        #if DEBUG
+        if alsoHidden.contains(asset.localIdentifier) { return true }
+        #endif
+        return asset.isHidden
+    }
+
+    /// Unhidden returns ids in order without the photos known to be hidden.
+    static func unhidden(_ ids: [String]) -> [String] {
+        let found = found(ids)
+        return ids.filter { found[$0] != true }
     }
 
     /// PurgeGone removes from a pool every photo deleted from the library or hidden, deletes its
     /// prepared file, and returns how many it removed. It does nothing when the library cannot
     /// be read, or when no photo resolves and the library shows no photos at all, so a library
-    /// that is briefly unavailable never empties a pool. Photos with a kept copy always stay.
+    /// that is briefly unavailable never empties a pool. Photos with a kept copy stay unless hidden.
     static func purgeGone(_ key: String, store: Store) -> Int {
         guard PhotoAccess.readable, let manifest = try? store.manifest(key), !manifest.items.isEmpty,
               let copies = try? copies(manifest.spec, store: store)
         else { return 0 }
         let ids = manifest.items.map(\.assetID).filter { copies[$0] == nil }
-        let found = present(ids)
-        let gone = Set(ids).subtracting(found)
+        let found = found(ids)
+        let gone = Set(ids).subtracting(found.filter { !$0.value }.keys)
         guard !gone.isEmpty else { return 0 }
         if found.isEmpty {
             let probe = PHFetchOptions()

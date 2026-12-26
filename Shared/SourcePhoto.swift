@@ -96,11 +96,15 @@ extension Library {
         return try copies(set, store: store)
     }
 
-    /// Copies returns the kept copies of a Kept set's photos, and none for a Live set.
+    /// Copies returns the kept copies of a Kept set's photos, and none for a Live set. With full
+    /// access it leaves out hidden photos: a copy outlasts a deletion, but does not overrule hiding.
     static func copies(_ set: PhotoSet, store: Store) throws -> [String: KeptPhoto] {
         guard set.isKept else { return [:] }
         let members = Set(set.items.map(\.assetID))
-        return try store.kept().filter { members.contains($0.key) }
+        let copies = try store.kept().filter { members.contains($0.key) }
+        guard PhotoAccess.whole else { return copies }
+        let shown = Set(unhidden(Array(copies.keys)))
+        return copies.filter { shown.contains($0.key) }
     }
 
     /// Available returns the photos of a set Matboard can still show, from its own copies or the
@@ -112,22 +116,22 @@ extension Library {
     }
 
     /// Photos returns a set's photos: the kept copy where there is one, and the library's photo
-    /// otherwise.
+    /// otherwise. Hidden photos are left out, which a fetch by identifier does not do by itself.
     static func photos(_ set: PhotoSet, store: Store) throws -> [SourcePhoto] {
         let copies = try copies(set, store: store)
         var photos = copies.values.map { SourcePhoto.kept($0) }
         let rest = set.items.map(\.assetID).filter { copies[$0] == nil }
         PhotoAccess.assets(ids: rest).enumerateObjects { asset, _, _ in
-            photos.append(.asset(asset))
+            if !isHidden(asset) { photos.append(.asset(asset)) }
         }
         return photos
     }
 
-    /// Photo returns one photo of a pool again, to draw it once more, or nil when it is gone.
+    /// Photo returns one photo of a pool again, to draw it once more, or nil when it is gone or hidden.
     static func photo(_ id: String, spec: PoolSpec, store: Store) -> SourcePhoto? {
         guard let copies = try? copies(spec, store: store) else { return nil }
         if let copy = copies[id] { return .kept(copy) }
-        return asset(id).map { .asset($0) }
+        return asset(id).flatMap { isHidden($0) ? nil : .asset($0) }
     }
 
     /// Load reads a photo at a size that covers target, from iCloud when needed.

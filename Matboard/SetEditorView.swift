@@ -310,6 +310,7 @@ extension SetEditorView {
                             }
                     }
                 }
+                if photos.whole, hiddenCount > 0 { Text(HiddenWords.some(hiddenCount)) }
             }
             if !photos.lostAll(set.items) {
                 Button(action: pick) { Label("Add photos", systemImage: "plus") }
@@ -415,6 +416,9 @@ extension SetEditorView {
 
     /// MissingItems are the set's photos that Matboard cannot find anywhere.
     private var missingItems: [SetItem] { return set.items.filter { photos.missing.contains($0.assetID) } }
+
+    /// HiddenCount is how many of the set's photos are hidden in Photos.
+    private var hiddenCount: Int { return set.items.filter { photos.hidden.contains($0.assetID) }.count }
 
     /// TooLarge reports whether kept copies already take enough space to ask before adding more.
     private var tooLarge: Bool { model.store.keptBytes() > KeepSession.askAbove }
