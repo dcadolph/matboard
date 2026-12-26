@@ -78,6 +78,8 @@ struct SetEditorView: View {
     @StateObject private var keeping = KeepSession()
     /// Photos says where Matboard finds each of the set's photos.
     @State private var photos = SetPhotos()
+    /// Shown holds photos last seen hidden whose kept copies will show again after Save.
+    @State private var shown: Set<String> = []
     /// KeptBytes is the size of this set's kept copies.
     @State private var keptBytes = 0
     /// Warning is the question to answer before Save deletes kept copies.
@@ -99,6 +101,7 @@ struct SetEditorView: View {
             form
                 .onChange(of: keeping.progress == nil) { measure() }
                 .onChange(of: set.items) { measure() }
+                .onChange(of: shown) { measure() }
                 .onChange(of: model.status) {
                     measure()
                     copyIfKept()
@@ -284,8 +287,8 @@ extension SetEditorView {
                         if isHidden(item) { hiddenSquare(item) } else { square(item) }
                     }
                 }
-                if photos.whole, hiddenCount > 0 {
-                    Text(hiddenCount == set.items.count ? HiddenWords.all : HiddenWords.some(hiddenCount))
+                if let line = HiddenWords.line(hiddenCount, of: set.items.count, was: !photos.wasHidden.isEmpty) {
+                    Text(line)
                 }
             }
             if !photos.lostAll(set.items) {
@@ -338,14 +341,21 @@ extension SetEditorView {
     }
 
     /// HiddenSquare stands in for a photo hidden in Photos, even when Matboard holds a copy, since its
-    /// owner chose not to see it.
+    /// owner chose not to see it. When Photos no longer returns the photo it may be deleted, so its copy
+    /// can be brought back.
     private func hiddenSquare(_ item: SetItem) -> some View {
-        Thumbnail.background
+        let was = photos.wasHidden.contains(item.assetID)
+        return Thumbnail.background
             .frame(width: Self.squareSide, height: Self.squareSide)
             .overlay { Image(systemName: "eye.slash").foregroundStyle(.secondary) }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(HiddenWords.square)
-            .contextMenu { removeButton(item) }
+            .accessibilityLabel(HiddenWords.square(was: was))
+            .contextMenu {
+                if was, photos.copied.contains(item.assetID) {
+                    Button(HiddenWords.showKept) { shown.insert(item.assetID) }
+                }
+                removeButton(item)
+            }
     }
 
     /// RemoveButton takes one photo out of the set, offering Undo.
@@ -366,13 +376,13 @@ extension SetEditorView {
                     Text("Keep copies in Matboard")
                     Text(keepBlocked
                         ? "Needs photo access."
-                        : KeptWords.promise)
+                        : KeptWords.promise(set.items.count, hidden: markedHidden))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
             .disabled(keepBlocked)
-            if set.isKept, !photos.counted(set.items).isEmpty {
+            if set.isKept, !photos.keepable(set.items).isEmpty {
                 Text(keepText)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -442,17 +452,22 @@ extension SetEditorView {
     /// MissingItems are the set's photos that Matboard cannot find anywhere.
     private var missingItems: [SetItem] { return set.items.filter { photos.missing.contains($0.assetID) } }
 
-    /// IsHidden reports whether a photo is known to be hidden in Photos.
-    private func isHidden(_ item: SetItem) -> Bool { photos.whole && photos.hidden.contains(item.assetID) }
+    /// IsHidden reports whether a photo is hidden in Photos, or was when last seen.
+    private func isHidden(_ item: SetItem) -> Bool { photos.hidden.contains(item.assetID) }
 
-    /// HiddenCount is how many of the set's photos are hidden in Photos.
-    private var hiddenCount: Int { return set.items.filter { photos.hidden.contains($0.assetID) }.count }
+    /// HiddenCount is how many of the set's photos are hidden in Photos, or were when last seen.
+    private var hiddenCount: Int { return set.items.filter(isHidden).count }
+
+    /// MarkedHidden is the hidden count for the Keep text, which points at squares that show only with
+    /// photo access unless every photo is hidden.
+    private var markedHidden: Int { model.granted || hiddenCount == set.items.count ? hiddenCount : 0 }
 
     /// TooLarge reports whether kept copies already take enough space to ask before adding more.
     private var tooLarge: Bool { model.store.keptBytes() > KeepSession.askAbove }
 
     /// Changed reports whether anything differs from the saved set.
     private var changed: Bool {
+        if !shown.isDisjoint(with: set.items.map(\.assetID)) { return true }
         guard let saved = model.sets.first(where: { $0.id == set.id }) else {
             return !set.name.isEmpty || !set.items.isEmpty || set.isKept
         }
@@ -492,7 +507,7 @@ extension SetEditorView {
 
     /// KeepText says how copying is going, or what is kept and why the rest is not.
     private var keepText: String {
-        let ids = Set(photos.counted(set.items).map(\.assetID))
+        let ids = Set(photos.keepable(set.items).map(\.assetID))
         let rest = ids.subtracting(photos.copied)
         let reason = model.granted && unseen == 0 ? rest.compactMap(failure).min() : .noAccess
         return KeepLine.text(
@@ -504,9 +519,10 @@ extension SetEditorView {
     /// Measure reads again where the photos are, and the size of their copies.
     private func measure() {
         let ids = Set(set.items.map(\.assetID))
-        photos = model.photos(set)
+        photos = model.photos(set, shown: shown)
         keptBytes = set.isKept ? model.store.keptBytes(ids) : 0
-        unseen = model.status == .limited ? SetMerge.unseen(Array(ids.subtracting(photos.copied))) : 0
+        let explained = photos.copied.union(photos.wasHidden)
+        unseen = model.status == .limited ? SetMerge.unseen(Array(ids.subtracting(explained))) : 0
     }
 
     /// SetKeep turns Keep on or off in the editor, asking for access first when that never happened.
@@ -548,7 +564,7 @@ extension SetEditorView {
             named.name = "My photos"
         }
         do {
-            try keeping.save { try model.saveSet(named, made: $0) }
+            try keeping.save { try model.saveSet(named, made: $0, shown: shown) }
         } catch {
             failed = .notSaved(.set, error)
             return
@@ -560,6 +576,7 @@ extension SetEditorView {
     /// Discard closes the editor and deletes only the copies made since it opened.
     private func discard() {
         model.store.dropDraft()
+        model.forgetHidden()
         Task { await keeping.cancel() }
         dismiss()
     }

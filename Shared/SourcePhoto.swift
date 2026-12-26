@@ -96,15 +96,14 @@ extension Library {
         return try copies(set, store: store)
     }
 
-    /// Copies returns the kept copies of a Kept set's photos, and none for a Live set. With full
-    /// access it leaves out hidden photos: a copy outlasts a deletion, but does not overrule hiding.
+    /// Copies returns the kept copies of a Kept set's photos, and none for a Live set. It leaves out
+    /// photos hidden now or when last seen: a copy outlasts a deletion, but does not overrule hiding.
     static func copies(_ set: PhotoSet, store: Store) throws -> [String: KeptPhoto] {
         guard set.isKept else { return [:] }
         let members = Set(set.items.map(\.assetID))
         let copies = try store.kept().filter { members.contains($0.key) }
-        guard PhotoAccess.whole else { return copies }
-        let shown = Set(unhidden(Array(copies.keys)))
-        return copies.filter { shown.contains($0.key) }
+        let hidden = try look(Array(copies.keys), store: store).hidden
+        return copies.filter { !hidden.contains($0.key) }
     }
 
     /// Available returns the photos of a set Matboard can still show, from its own copies or the

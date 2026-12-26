@@ -78,7 +78,7 @@ struct ViewerView: View {
         }
         .task {
             let pool = (try? model.store.manifest(target.poolKey))?.items.map(\.assetID) ?? []
-            photos = Library.unhidden(pool.isEmpty ? [target.assetID] : pool)
+            photos = Library.unhidden(pool.isEmpty ? [target.assetID] : pool, store: model.store)
             guard !photos.isEmpty else { return dismiss() }
             position = photos.firstIndex(of: target.assetID) ?? 0
             await show(assetID: photos[position])

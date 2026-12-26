@@ -315,6 +315,7 @@ final class AppModel: ObservableObject {
         }
         let metrics = deviceMetrics()
         try? store.saveDeviceMetrics(metrics)
+        noteHidden()
         try? store.saveAccess(AccessState(granted: granted, limited: status == .limited))
         let configurations: [WidgetInfo]
         do {
@@ -491,10 +492,18 @@ final class AppModel: ObservableObject {
         return "This source sees only the photos you shared with Matboard. Allow full access to use all of them."
     }
 
-    /// SaveSet adds or replaces a set and refreshes the widgets that use it, or throws and changes
-    /// nothing. Made holds photos the editor copied. Copies the saved sets no longer use are deleted,
-    /// and the refresh makes any still missing.
-    func saveSet(_ set: PhotoSet, made: Set<String> = []) throws {
+    /// NoteHidden looks at the photos of every set, so one hidden while no widget or list shows its set
+    /// is remembered too.
+    private func noteHidden() {
+        guard granted, let sets = try? store.sets() else { return }
+        _ = try? Library.look(Array(Set(sets.flatMap { $0.items.map(\.assetID) })), store: store)
+    }
+
+    /// SaveSet adds or replaces a set and refreshes the widgets that use it, or throws. When the set
+    /// cannot be written nothing changes. Made holds photos the editor copied. Copies the saved sets no
+    /// longer use are deleted, and the refresh makes any still missing. Shown holds photos seen hidden
+    /// whose kept copies the owner wants back. It is written last, and saving again retries it.
+    func saveSet(_ set: PhotoSet, made: Set<String> = [], shown: Set<String> = []) throws {
         var before = made
         try changeSets { sets in
             before.formUnion(PhotoSet.keptIDs(sets.filter { $0.id == set.id }))
@@ -507,7 +516,8 @@ final class AppModel: ObservableObject {
         pruneSetPools(set)
         dropCopies(before.subtracting(PhotoSet.keptIDs([set])))
         if set.isKept, granted { keepMissing() }
-        refresh()
+        defer { refresh() }
+        try store.showKept(shown.intersection(set.items.map(\.assetID)))
     }
 
     /// SavingLoss works out what saving a set would delete for good.
@@ -550,6 +560,16 @@ final class AppModel: ObservableObject {
         try store.saveSets(changed)
         sets = changed
         settle(.set)
+        forgetHidden()
+    }
+
+    /// ForgetHidden forgets hidden photos that are in no saved set.
+    func forgetHidden() {
+        do {
+            try store.forgetHidden()
+        } catch {
+            log.error("hidden photos not forgotten: \(String(describing: error), privacy: .public)")
+        }
     }
 
     /// DropCopies deletes the kept copies in ids that no saved set uses, and confirms the rest. Call
@@ -563,12 +583,15 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// Photos sorts a set's photos by where Matboard finds them.
-    func photos(_ set: PhotoSet) -> SetPhotos {
+    /// Photos sorts a set's photos by where Matboard finds them. Shown holds photos seen hidden whose
+    /// kept copies the owner asked to see. When what was seen hidden cannot be read, every photo that
+    /// Photos does not return counts as hidden.
+    func photos(_ set: PhotoSet, shown: Set<String> = []) -> SetPhotos {
         let ids = Set(set.items.map(\.assetID))
+        let look = try? Library.look(Array(ids), store: store)
         return SetPhotos(
-            ids, copies: (try? store.kept()).map { Set($0.keys) }, found: Library.found(Array(ids)),
-            whole: PhotoAccess.whole
+            ids, copies: (try? store.kept()).map { Set($0.keys) }, found: look?.found ?? Library.found(Array(ids)),
+            remembered: (look?.hidden ?? ids).subtracting(shown), whole: PhotoAccess.whole
         )
     }
 
@@ -593,6 +616,7 @@ final class AppModel: ObservableObject {
     /// the owner picked: a library that is briefly empty, or a new device that gave its photos new
     /// identifiers, looks the same as a deletion. Counts and widgets leave out what cannot be found.
     private func libraryChanged() {
+        noteHidden()
         libraryChanges += 1
         var purged = 0
         for key in store.manifests().keys {

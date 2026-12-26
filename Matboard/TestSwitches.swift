@@ -34,6 +34,10 @@ enum TestSwitches {
     /// HideOne makes the first photo of the first set count as hidden in Photos.
     static let hideOne = "--hide-one"
 
+    /// LockOne makes Photos stop returning the first photo of the first set, as when it is hidden and the
+    /// Hidden album is locked.
+    static let lockOne = "--lock-one"
+
     /// On reports whether the app was launched with a switch.
     static func on(_ name: String) -> Bool {
         #if DEBUG
@@ -50,12 +54,14 @@ enum TestSwitches {
             try? store.saveSets([])
             store.dropDraft()
             try? store.removeKept(Set(((try? store.kept()) ?? [:]).keys))
+            try? store.forgetHidden()
         }
         if on(missSome) || on(missAll) { losePhotos(store, all: on(missAll)) }
         for (argument, kind) in [(breakSets, Problem.Kind.set), (breakPresets, .preset)] where on(argument) {
             try? store.save("broken", "config/\(kind.file).json")
         }
         if on(hideOne), let id = (try? store.sets())?.first?.items.first?.assetID { Library.alsoHidden = [id] }
+        if on(lockOne), let id = (try? store.sets())?.first?.items.first?.assetID { PhotoAccess.alsoGone = [id] }
         if on(addPhoto) {
             Task { await savePhoto(CGSize(width: 4032, height: 3024)) }
         }

@@ -173,6 +173,9 @@ struct PhotoProvider: AppIntentTimelineProvider {
     private func borrow(
         _ spec: PoolSpec, configuration: PhotoWidgetIntent, family: Family, store: Store, now: Date
     ) -> PhotoEntry? {
+        for (key, manifest) in store.manifests() where manifest.spec.source == spec.source {
+            _ = Library.purgeGone(key, store: store)
+        }
         let candidates = store.manifests().values.filter {
             $0.key != spec.key && $0.spec.source == spec.source && !$0.items.isEmpty
         }

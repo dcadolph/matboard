@@ -39,7 +39,7 @@ final class HiddenFlowTests: UITestCase {
         app.tabBars.buttons["Sets"].tap()
         app.staticTexts["Beach"].tap()
         XCTAssertTrue(app.navigationBars["Beach"].waitForExistence(timeout: 5))
-        let words = app.staticTexts["Every photo in this set is hidden in Photos, so widgets can't show it."]
+        let words = app.staticTexts["The photo in this set is hidden in Photos, so widgets can't show it."]
         reach(app, words)
         XCTAssertTrue(words.exists)
         XCTAssertTrue(app.descendants(matching: .any)["Hidden in Photos"].exists)
@@ -75,5 +75,61 @@ final class HiddenFlowTests: UITestCase {
         app = open()
         openBeach(app)
         XCTAssertFalse(words.waitForExistence(timeout: 3))
+    }
+
+    /// TestStaysHidden checks a photo seen hidden keeps its square when Photos stops returning it, and that
+    /// its kept copy comes back only when the owner asks and saves.
+    func testStaysHidden() {
+        executionTimeAllowance = 600
+        var app = open(TestSwitch.resetSets)
+        startSet(app, "Beach") { Array($0.prefix(2)) }
+        flipKeep(app)
+        XCTAssertTrue(keptLine(app, "2 photos kept").waitForExistence(timeout: 20))
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.buttons["Beach, 2 photos"].waitForExistence(timeout: 5))
+        app.terminate()
+
+        app = open(TestSwitch.hideOne)
+        openBeach(app)
+        let hidden = app.descendants(matching: .any)["Hidden in Photos"]
+        reach(app, hidden)
+        XCTAssertTrue(hidden.exists)
+        hidden.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Remove"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Show the kept copy"].exists, "offered while Photos says it is hidden")
+        app.terminate()
+
+        let words = "1 photo in this set was hidden in Photos, so widgets don't show it."
+        for save in [false, true] {
+            app = open(TestSwitch.lockOne)
+            openBeach(app)
+            let square = app.descendants(matching: .any)["Was hidden in Photos"]
+            reach(app, app.staticTexts[words])
+            XCTAssertTrue(app.staticTexts[words].exists)
+            XCTAssertTrue(square.exists)
+            XCTAssertFalse(app.staticTexts["Only in Matboard"].exists)
+            XCTAssertFalse(app.buttons["Remove it from this set"].exists, "it counts as missing too")
+            if !save {
+                snapBoth(app, "was-hidden")
+                let promise = keptLine(app, "Matboard keeps smaller copies")
+                reach(app, promise)
+                XCTAssertTrue(promise.label.contains("The photo marked hidden above won't show unless you unhide it."))
+                snapBoth(app, "was-hidden-keep")
+                for _ in 0..<3 where !square.isHittable { app.swipeDown() }
+            }
+            square.press(forDuration: 1.2)
+            XCTAssertTrue(app.buttons["Show the kept copy"].waitForExistence(timeout: 5))
+            app.buttons["Show the kept copy"].tap()
+            XCTAssertTrue(app.staticTexts["Only in Matboard"].waitForExistence(timeout: 5))
+            XCTAssertFalse(square.exists)
+            app.buttons[save ? "Save" : "Cancel"].tap()
+            XCTAssertTrue(app.navigationBars["Beach"].waitForNonExistence(timeout: 5))
+            app.terminate()
+        }
+
+        app = open(TestSwitch.lockOne)
+        openBeach(app)
+        XCTAssertTrue(app.staticTexts["Only in Matboard"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts[words].exists)
     }
 }

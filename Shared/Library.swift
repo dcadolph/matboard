@@ -128,29 +128,31 @@ enum Library {
         return asset.isHidden
     }
 
-    /// Unhidden returns ids in order without the photos known to be hidden.
-    static func unhidden(_ ids: [String]) -> [String] {
-        let found = found(ids)
-        return ids.filter { found[$0] != true }
+    /// Unhidden returns ids in order without the photos hidden in Photos, or last seen hidden there. It
+    /// returns none when what was seen cannot be read.
+    static func unhidden(_ ids: [String], store: Store) -> [String] {
+        guard let hidden = try? look(ids, store: store).hidden else { return [] }
+        return ids.filter { !hidden.contains($0) }
     }
 
     /// PurgeGone removes from a pool every photo deleted from the library or hidden, deletes its
-    /// prepared file, and returns how many it removed. It does nothing when the library cannot
-    /// be read, or when no photo resolves and the library shows no photos at all, so a library
+    /// prepared file, and returns how many it removed. It takes no photo for deleted when the library
+    /// cannot be read, or when no photo resolves and the library shows no photos at all, so a library
     /// that is briefly unavailable never empties a pool. Photos with a kept copy stay unless hidden.
     static func purgeGone(_ key: String, store: Store) -> Int {
-        guard PhotoAccess.readable, let manifest = try? store.manifest(key), !manifest.items.isEmpty,
+        guard let manifest = try? store.manifest(key), !manifest.items.isEmpty,
               let copies = try? copies(manifest.spec, store: store)
         else { return 0 }
         let ids = manifest.items.map(\.assetID).filter { copies[$0] == nil }
-        let found = found(ids)
-        let gone = Set(ids).subtracting(found.filter { !$0.value }.keys)
-        guard !gone.isEmpty else { return 0 }
-        if found.isEmpty {
+        guard let (found, hidden) = try? look(ids, store: store) else { return 0 }
+        var gone = hidden
+        let absent = Set(ids).subtracting(found.keys)
+        if PhotoAccess.readable, !absent.isEmpty {
             let probe = PHFetchOptions()
             probe.fetchLimit = 1
-            guard PhotoAccess.assets(probe).count > 0 else { return 0 }
+            if !found.isEmpty || PhotoAccess.assets(probe).count > 0 { gone.formUnion(absent) }
         }
+        guard !gone.isEmpty else { return 0 }
         var removed: [String] = []
         try? store.withLock(key) {
             guard var current = try store.manifest(key) else { return }

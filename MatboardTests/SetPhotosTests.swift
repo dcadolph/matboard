@@ -31,6 +31,16 @@ final class SetPhotosTests: XCTestCase {
             XCTAssertEqual(got.counted(set).count, test.wantCount, "test \(testNum)")
             XCTAssertEqual(got.lostAll(set), test.wantLostAll, "test \(testNum)")
         }
+        // B was last seen hidden and has a copy, c was too and has none, and a is no longer hidden.
+        let got = SetPhotos(
+            ["a", "b", "c"], copies: ["b"], found: ["a": false], remembered: ["a", "b", "c", "x"], whole: true
+        )
+        XCTAssertEqual(got.wasHidden, ["b", "c"])
+        XCTAssertEqual(got.hidden, ["b", "c"])
+        XCTAssertEqual(got.onlyHere, [])
+        XCTAssertEqual(got.missing, [])
+        XCTAssertEqual(got.counted(set).count, 3)
+        XCTAssertEqual(got.keepable(set).map(\.assetID), ["a", "b"])
         XCTAssertFalse(SetPhotos().lostAll([]), "an empty set has lost nothing")
     }
 
@@ -80,12 +90,27 @@ final class SetPhotosTests: XCTestCase {
             KeptWords.onlyHere(2, whole: false),
             "Matboard can't see these in Photos. They may be deleted, hidden, or not shared with Matboard."
         )
-        XCTAssertEqual(
-            KeptWords.promise,
-            "Matboard keeps smaller copies, sized for widgets. They can still show in widgets if you delete or hide the "
-                + "photos in Photos. To stop showing one, remove it from this set. The copies aren't backups, and "
-                + "deleting Matboard deletes them."
-        )
+        let start = "Matboard keeps smaller copies, sized for widgets. They can still show in widgets if you delete or "
+            + "hide the photos in Photos."
+        let end = " To stop showing one, remove it from this set. The copies aren't backups, and deleting Matboard "
+            + "deletes them."
+        let tests: [(count: Int, hidden: Int, want: String)] = [
+            (0, 0, start + end), // Test 0: An empty set.
+            (3, 0, start + end), // Test 1: None hidden.
+            // Test 2: One of several hidden.
+            (3, 1, start + " The photo marked hidden above won't show unless you unhide it." + end),
+            // Test 3: Several hidden.
+            (3, 2, start + " The photos marked hidden above won't show unless you unhide them." + end),
+            // Test 4: The only photo hidden.
+            (1, 1, "Matboard keeps a smaller copy, sized for widgets. It won't show in widgets unless you unhide the "
+                + "photo in Photos. The copy isn't a backup, and deleting Matboard deletes it."),
+            // Test 5: Every photo hidden.
+            (2, 2, "Matboard keeps smaller copies, sized for widgets. They won't show in widgets unless you unhide the "
+                + "photos in Photos. The copies aren't backups, and deleting Matboard deletes them."),
+        ]
+        for (testNum, test) in tests.enumerated() {
+            XCTAssertEqual(KeptWords.promise(test.count, hidden: test.hidden), test.want, "test \(testNum)")
+        }
         XCTAssertEqual(
             KeptWords.storage,
             "Smaller copies, sized for widgets, from sets you asked Matboard to keep. They stay, and can show in "

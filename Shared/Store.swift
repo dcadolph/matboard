@@ -273,12 +273,13 @@ struct Store: Sendable {
     /// RemovePools deletes every pool, state, and history file whose key is not in keep.
     func removePools(except keep: Set<String>) {
         let manager = FileManager.default
+        let shared = [Self.keptLock, Self.hiddenLock]
         for folder in ["pools", "state", "history", "locks"] {
             let directory = root.appendingPathComponent(folder, isDirectory: true)
             let names = (try? manager.contentsOfDirectory(atPath: directory.path)) ?? []
             for name in names {
                 let key = (name as NSString).deletingPathExtension
-                guard !keep.contains(key), !(folder == "locks" && key == Self.keptLock) else { continue }
+                guard !keep.contains(key), !(folder == "locks" && shared.contains(key)) else { continue }
                 try? manager.removeItem(at: directory.appendingPathComponent(name))
             }
         }

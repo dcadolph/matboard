@@ -92,10 +92,25 @@ enum MissingWords {
 /// KeptWords is what the app says about copies Matboard keeps. iOS does not tell a hidden photo from a
 /// deleted one while the Hidden album is locked, which it is by default, so no sentence claims to know.
 enum KeptWords {
-    /// Promise says under the Keep switch what keeping a copy means.
-    static let promise = "Matboard keeps smaller copies, sized for widgets. They can still show in widgets if you"
-        + " delete or hide the photos in Photos. To stop showing one, remove it from this set. The copies aren't backups,"
-        + " and deleting Matboard deletes them."
+    /// Promise says under the Keep switch what keeping copies of a set's photos means. Hidden counts the
+    /// ones marked hidden in the editor.
+    static func promise(_ count: Int, hidden: Int) -> String {
+        if hidden > 0, hidden >= count {
+            return count == 1
+                ? "Matboard keeps a smaller copy, sized for widgets. It won't show in widgets unless you unhide the"
+                    + " photo in Photos. The copy isn't a backup, and deleting Matboard deletes it."
+                : "Matboard keeps smaller copies, sized for widgets. They won't show in widgets unless you unhide the"
+                    + " photos in Photos. The copies aren't backups, and deleting Matboard deletes them."
+        }
+        let marked = switch hidden {
+        case 0: ""
+        case 1: " The photo marked hidden above won't show unless you unhide it."
+        default: " The photos marked hidden above won't show unless you unhide them."
+        }
+        return "Matboard keeps smaller copies, sized for widgets. They can still show in widgets if you delete or hide"
+            + " the photos in Photos.\(marked) To stop showing one, remove it from this set. The copies aren't backups,"
+            + " and deleting Matboard deletes them."
+    }
     /// Storage says the same on the Storage page.
     static let storage = "Smaller copies, sized for widgets, from sets you asked Matboard to keep. They stay, and can"
         + " show in widgets, even if you delete or hide the photos in Photos. They aren't backups, and deleting Matboard"
@@ -123,13 +138,31 @@ enum KeptWords {
 
 /// HiddenWords is what the editor says about photos in a set that are hidden in Photos.
 enum HiddenWords {
-    /// Square is what VoiceOver says for a hidden photo.
-    static let square = "Hidden in Photos"
-    /// All says that no photo of the set can show.
-    static let all = "Every photo in this set is hidden in Photos, so widgets can't show it."
+    /// ShowKept is the button that brings back the copy of a photo last seen hidden.
+    static let showKept = "Show the kept copy"
+
+    /// Square is what VoiceOver says for a hidden photo. Was is true when Photos no longer returns it.
+    static func square(was: Bool) -> String { was ? "Was hidden in Photos" : "Hidden in Photos" }
+
+    /// Line says how many of a set's photos are hidden and what that means for widgets, or is nil when
+    /// none are. Was is true when Photos no longer returns one of them, so only the past is known.
+    static func line(_ hidden: Int, of count: Int, was: Bool) -> String? {
+        guard hidden > 0 else { return nil }
+        if was {
+            return hidden == 1
+                ? "1 photo in this set was hidden in Photos, so widgets don't show it."
+                : "\(hidden) photos in this set were hidden in Photos, so widgets don't show them."
+        }
+        guard hidden < count else {
+            return count == 1
+                ? "The photo in this set is hidden in Photos, so widgets can't show it."
+                : "Every photo in this set is hidden in Photos, so widgets can't show it."
+        }
+        return some(hidden)
+    }
 
     /// Some says how many photos are hidden, and that widgets leave them out.
-    static func some(_ count: Int) -> String {
+    private static func some(_ count: Int) -> String {
         count == 1
             ? "1 photo in this set is hidden in Photos, so widgets don't show it."
             : "\(count) photos in this set are hidden in Photos, so widgets don't show them."

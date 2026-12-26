@@ -23,9 +23,18 @@ enum PhotoAccess {
         readable ? PHAsset.fetchAssets(with: options) : PHFetchResult()
     }
 
+    #if DEBUG
+    /// AlsoGone holds photos that tests keep Photos from returning, as when the Hidden album is locked.
+    nonisolated(unsafe) static var alsoGone: Set<String> = []
+    #endif
+
     /// Assets returns the photos with the given local identifiers.
     static func assets(ids: [String], _ options: PHFetchOptions? = nil) -> PHFetchResult<PHAsset> {
-        readable && !ids.isEmpty ? PHAsset.fetchAssets(withLocalIdentifiers: ids, options: options) : PHFetchResult()
+        #if DEBUG
+        let ids = ids.filter { !alsoGone.contains($0) }
+        #endif
+        guard readable, !ids.isEmpty else { return PHFetchResult() }
+        return PHAsset.fetchAssets(withLocalIdentifiers: ids, options: options)
     }
 
     /// Assets returns an album's photos.

@@ -277,4 +277,6 @@ enum TestSwitch {
     static let breakPresets = "--break-presets"
     /// HideOne makes the first photo of the first set count as hidden in Photos.
     static let hideOne = "--hide-one"
+    /// LockOne makes Photos stop returning the first photo of the first set.
+    static let lockOne = "--lock-one"
 }
