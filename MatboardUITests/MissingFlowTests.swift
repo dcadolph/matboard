@@ -46,6 +46,8 @@ final class MissingFlowTests: UITestCase {
         tapCenter(waitForPickerCells(app)[2])
         finishPick(app)
         XCTAssertTrue(app.staticTexts["3 photos"].waitForExistence(timeout: 5))
+        // The line is below the screen, and a form does not list rows it has not drawn.
+        app.swipeUp()
         XCTAssertTrue(keptLine(app, "3 photos kept").waitForExistence(timeout: 20))
         app.swipeDown()
         XCTAssertTrue(words.waitForExistence(timeout: 5), "a pick dropped the missing photos")
