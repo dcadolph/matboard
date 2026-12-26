@@ -24,7 +24,14 @@ struct MatboardApp: App {
             RootView()
                 .environmentObject(model)
                 .onOpenURL { model.open($0) }
-                .onAppear { model.load() }
+                .onAppear {
+                    model.load()
+                    #if DEBUG
+                    Task {
+                        if let link = await TestSwitches.makePool() { model.open(link) }
+                    }
+                    #endif
+                }
         }
         .onChange(of: phase) { _, now in
             if now == .active {
@@ -59,9 +66,9 @@ struct RootView: View {
                 }
                 .environmentObject(model)
             }
-            .fullScreenCover(item: $model.viewer) { target in
-                ViewerView(target: target)
-                    .environmentObject(model)
+            // Next moves the widgets, so their pictures on the Widgets tab are old once the viewer closes.
+            .fullScreenCover(item: $model.viewer, onDismiss: model.refresh) { target in
+                ViewerView(target: target, store: TestSwitches.viewerStore(model.store))
             }
             .onAppear {
                 if !seen { cards = .all }

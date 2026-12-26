@@ -322,8 +322,8 @@ final class SpecAndLinkTests: XCTestCase {
 
     /// TestLinks checks photo links survive identifiers with slashes.
     func testLinks() {
-        let url = Links.photo(poolKey: "abc123", assetID: "9F2C-11/L0/001")
-        XCTAssertEqual(Links.parse(url), .photo(poolKey: "abc123", assetID: "9F2C-11/L0/001"))
+        let url = Links.photo(poolKey: "abc123", assetID: "9F2C-11/L0/001", start: 0)
+        XCTAssertEqual(Links.parse(url), .photo(poolKey: "abc123", assetID: "9F2C-11/L0/001", start: 0))
         XCTAssertEqual(Links.parse(Links.setup), .setup)
         XCTAssertEqual(Links.parse(Links.prepare(poolKey: "abc123")), .prepare(poolKey: "abc123"))
         XCTAssertNil(Links.parse(URL(string: "https://example.com")!))

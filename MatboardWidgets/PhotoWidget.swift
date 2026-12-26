@@ -10,6 +10,8 @@ struct PhotoContent: Equatable {
     var caption: String?
     /// AssetID is the photo's local identifier, used by the tap link.
     var assetID: String
+    /// Start is the widget's hidden start, which moves it along its pool.
+    var start: Int
     /// PoolKey names the pool the photo came from.
     var poolKey: String
     /// ShowNext draws the Next button.
@@ -141,6 +143,7 @@ struct PhotoProvider: AppIntentTimelineProvider {
                 imagePath: directory.appendingPathComponent(item.file).path,
                 caption: caption(spec.look.caption, item: item, calendar: calendar),
                 assetID: item.assetID,
+                start: configuration.start ?? 0,
                 poolKey: key,
                 showNext: configuration.showNext && family != .small,
                 fit: spec.look.fill == .fit && spec.look.mat == .bare
@@ -194,6 +197,7 @@ struct PhotoProvider: AppIntentTimelineProvider {
             imagePath: store.poolDirectory(best.key).appendingPathComponent(item.file).path,
             caption: caption(spec.look.caption, item: item, calendar: calendar),
             assetID: item.assetID,
+            start: configuration.start ?? 0,
             poolKey: best.key,
             showNext: false,
             fit: best.spec.look != spec.look || (spec.look.fill == .fit && spec.look.mat == .bare)
@@ -266,7 +270,7 @@ struct PhotoFace: View {
                 .padding(8)
             }
         }
-        .widgetURL(Links.photo(poolKey: photo.poolKey, assetID: photo.assetID))
+        .widgetURL(Links.photo(poolKey: photo.poolKey, assetID: photo.assetID, start: photo.start))
     }
 }
 

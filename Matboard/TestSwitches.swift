@@ -44,12 +44,28 @@ enum TestSwitches {
     /// NoWidgets makes the Home Screen count as having no widgets.
     static let noWidgets = "--no-widgets"
 
+    /// OpenPhoto opens a photo full screen as if tapped on a widget, from a pool made for it.
+    static let openPhoto = "--open-photo"
+    /// FailPhotos makes every full-size photo fail to load, as when iCloud cannot be reached.
+    static let failPhotos = "--fail-photos"
+    /// SlowPhotos makes every full-size photo take 12 seconds longer.
+    static let slowPhotos = "--slow-photos"
+
     /// On reports whether the app was launched with a switch.
     static func on(_ name: String) -> Bool {
         #if DEBUG
         return ProcessInfo.processInfo.arguments.contains(name)
         #else
         return false
+        #endif
+    }
+
+    /// ViewerStore returns the store the full-screen photo reads: the app's, or the openPhoto switch's own.
+    static func viewerStore(_ store: Store) -> Store {
+        #if DEBUG
+        return on(openPhoto) ? poolStore : store
+        #else
+        return store
         #endif
     }
 
@@ -74,6 +90,41 @@ enum TestSwitches {
         if on(addLargePhoto) {
             Task { await savePhoto(CGSize(width: 8064, height: 6048)) }
         }
+    }
+
+    /// PoolStore is a store apart from the app's, for the pool the openPhoto switch makes.
+    private static let poolStore = Store(
+        root: FileManager.default.temporaryDirectory.appendingPathComponent("open-photo", isDirectory: true)
+    )
+
+    /// MakePool draws up to four photos of the library as a widget would, and returns the link that opens the
+    /// first one, or nil without the openPhoto switch or a library to draw from.
+    static func makePool() async -> URL? {
+        guard on(openPhoto) else { return nil }
+        let look = Look.standard, size = CGSize(width: 600, height: 600)
+        let spec = PoolSpec(
+            source: Source(kind: .library, collectionID: ""),
+            filter: SourceFilter(includeLivePhotos: true, skipScreenshots: false, orientation: .all),
+            order: .newestFirst, rotation: .manual, look: look, shape: .square
+        )
+        guard let photos = try? Library.fetch(spec, store: poolStore) else { return nil }
+        var items: [PoolItem] = []
+        for photo in (0..<min(4, photos.count)).map(photos.photo) {
+            guard let asset = Library.asset(photo.id),
+                  let image = await Library.loadImage(asset, target: size, network: false),
+                  let drawn = Library.draw(image, target: size, look: look, focusPoint: nil),
+                  let file = try? Library.write(drawn, key: spec.key, store: poolStore)
+            else { continue }
+            items.append(PoolItem(
+                assetID: photo.id, file: file, date: photo.date, place: nil, dayKey: nil, stamp: "", bytes: drawn.data.count
+            ))
+        }
+        guard let first = items.first else { return nil }
+        try? poolStore.saveManifest(
+            PoolManifest(key: spec.key, spec: spec, createdAt: Date(), startSlot: 0, items: items)
+        )
+        try? FileManager.default.removeItem(at: poolStore.root.appendingPathComponent("state"))
+        return Links.photo(poolKey: spec.key, assetID: first.assetID, start: 0)
     }
 
     /// LosePhotos adds two photos that do not exist to every set, in place of all others or in front.

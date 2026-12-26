@@ -34,8 +34,10 @@ struct ViewerTarget: Identifiable, Equatable {
     var poolKey: String
     /// AssetID is the photo's local identifier.
     var assetID: String
+    /// Start is the hidden start of the widget the photo was tapped on.
+    var start: Int
 
-    var id: String { poolKey + assetID }
+    var id: String { "\(poolKey) \(assetID) \(start)" }
 }
 
 /// AppModel holds the app's state and runs preparation while the app is open.
@@ -259,8 +261,8 @@ final class AppModel: ObservableObject {
     /// Open handles a link from a widget.
     func open(_ url: URL) {
         switch Links.parse(url) {
-        case .photo(let poolKey, let assetID):
-            viewer = ViewerTarget(poolKey: poolKey, assetID: assetID)
+        case .photo(let poolKey, let assetID, let start):
+            viewer = ViewerTarget(poolKey: poolKey, assetID: assetID, start: start)
         case .prepare(let poolKey):
             priority = poolKey
             refresh()

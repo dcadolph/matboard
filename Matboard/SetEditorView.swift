@@ -655,6 +655,9 @@ struct FocusTarget: Identifiable {
 
 /// FocusEditor shows one photo and lets the owner tap the point to keep in view.
 struct FocusEditor: View {
+    /// Failed is shown when the photo does not come.
+    static let failed = "Matboard couldn't load this photo. Check your internet connection and try again."
+
     @Environment(\.dismiss) private var dismiss
     /// Item is the photo being focused.
     var item: SetItem
@@ -664,6 +667,12 @@ struct FocusEditor: View {
     @State private var image: UIImage?
     /// Focus is the point chosen so far.
     @State private var focus: FocusPoint?
+    /// Late is true once the photo took too long or did not come.
+    @State private var late = false
+    /// Waiting is true while the photo may still come.
+    @State private var waiting = true
+    /// Attempt counts the tries to load the photo.
+    @State private var attempt = 0
 
     var body: some View {
         NavigationStack {
@@ -696,12 +705,21 @@ struct FocusEditor: View {
                             }
                         }
                 } else {
-                    ProgressView()
+                    if waiting { ProgressView() }
+                    if late {
+                        Text(Self.failed)
+                            .multilineTextAlignment(.center)
+                            .padding()
+                        Button("Try Again") { attempt += 1 }
+                            .buttonStyle(.bordered)
+                    }
                 }
-                Text("Tap the part of the photo the widget should keep in view.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding()
+                if image != nil || !late {
+                    Text("Tap the part of the photo the widget should keep in view.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding()
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationTitle("Focus point")
@@ -721,9 +739,18 @@ struct FocusEditor: View {
                         .disabled(focus == nil)
                 }
             }
-            .task {
-                focus = item.focus
-                image = await PhotoLoader.image(assetID: item.assetID, side: 1200)
+            .onAppear { focus = item.focus }
+            .task(id: attempt) {
+                (waiting, late) = (true, false)
+                let mine = attempt
+                let loaded = await PhotoLoader.patiently {
+                    if attempt == mine { late = true }
+                } load: {
+                    await PhotoLoader.image(assetID: item.assetID, side: 1200)
+                }
+                guard !Task.isCancelled else { return }
+                image = loaded
+                (waiting, late) = (false, loaded == nil)
             }
         }
     }
@@ -760,10 +787,29 @@ struct Thumbnail: View {
 /// PhotoLoader loads photos for the app's screens: from the library, or from Matboard's own copy
 /// once the library no longer has the photo.
 enum PhotoLoader {
+    /// Patience is how long a photo may take before the screen says it is not coming.
+    static let patience = Duration.seconds(5)
+
+    /// Patiently waits for load however long it takes, and calls late once if it takes longer than patience.
+    @MainActor
+    static func patiently(
+        _ patience: Duration = patience, late: @escaping @MainActor () -> Void,
+        load: @MainActor () async -> UIImage?
+    ) async -> UIImage? {
+        let timer = Task {
+            try await Task.sleep(for: patience)
+            late()
+        }
+        defer { timer.cancel() }
+        return await load()
+    }
+
     /// Image returns the photo scaled so its longer side is about side pixels.
     static func image(
         assetID: String, side: CGFloat, fast: Bool = false, store: Store = .shared
     ) async -> UIImage? {
+        if !fast, TestSwitches.on(TestSwitches.slowPhotos) { try? await Task.sleep(for: .seconds(12)) }
+        if !fast, TestSwitches.on(TestSwitches.failPhotos) { return nil }
         guard let asset = Library.asset(assetID) else {
             guard let copy = (try? store.kept())?[assetID] else { return nil }
             let target = CGSize(width: side, height: side)
@@ -773,12 +819,14 @@ enum PhotoLoader {
         options.deliveryMode = fast ? .opportunistic : .highQualityFormat
         options.isNetworkAccessAllowed = true
         options.resizeMode = .fast
+        let size = CGSize(width: side, height: side)
+        guard fast else { return await Library.request(asset, target: size, mode: .aspectFit, options: options).image }
         return await withCheckedContinuation { continuation in
             var finished = false
             PHImageManager.default().requestImage(
                 for: asset,
-                targetSize: CGSize(width: side, height: side),
-                contentMode: fast ? .aspectFill : .aspectFit,
+                targetSize: size,
+                contentMode: .aspectFill,
                 options: options
             ) { image, info in
                 let degraded = (info?[PHImageResultIsDegradedKey] as? Bool) ?? false

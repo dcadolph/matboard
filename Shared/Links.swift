@@ -17,8 +17,8 @@ enum Links {
     enum Target: Equatable {
         /// Setup is the main screen.
         case setup
-        /// Photo is one photo of one pool.
-        case photo(poolKey: String, assetID: String)
+        /// Photo is one photo of one pool, on a widget with a hidden start.
+        case photo(poolKey: String, assetID: String, start: Int)
         /// Prepare opens the app and prepares one pool first.
         case prepare(poolKey: String)
     }
@@ -32,12 +32,16 @@ enum Links {
         return parts.url ?? setup
     }
 
-    /// Photo returns the link that opens one photo full screen.
-    static func photo(poolKey: String, assetID: String) -> URL {
+    /// Photo returns the link that opens one photo full screen. Start is the widget's hidden start, so Next
+    /// can follow the widget.
+    static func photo(poolKey: String, assetID: String, start: Int) -> URL {
         var parts = URLComponents()
         parts.scheme = scheme
         parts.host = "photo"
-        parts.queryItems = [URLQueryItem(name: "pool", value: poolKey), URLQueryItem(name: "asset", value: assetID)]
+        parts.queryItems = [
+            URLQueryItem(name: "pool", value: poolKey), URLQueryItem(name: "asset", value: assetID),
+            URLQueryItem(name: "start", value: String(start)),
+        ]
         return parts.url ?? setup
     }
 
@@ -53,7 +57,8 @@ enum Links {
                 let pool = items.first(where: { $0.name == "pool" })?.value,
                 let asset = items.first(where: { $0.name == "asset" })?.value
             else { return .setup }
-            return .photo(poolKey: pool, assetID: asset)
+            let start = items.first(where: { $0.name == "start" })?.value.flatMap(Int.init) ?? 0
+            return .photo(poolKey: pool, assetID: asset, start: start)
         case "prepare":
             guard let pool = parts.queryItems?.first(where: { $0.name == "pool" })?.value else { return .setup }
             return .prepare(poolKey: pool)

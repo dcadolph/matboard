@@ -127,8 +127,9 @@ final class KeptFlowTests: UITestCase {
         flipKeep(app)
         XCTAssertTrue(none.waitForExistence(timeout: 20))
         XCTAssertTrue(none.label.hasSuffix("when it can reach iCloud."), none.label)
-        app.swipeDown()
         let marks = app.descendants(matching: .any).matching(identifier: "Not kept yet")
+        // With the form at its top already, a swipe down counts as closing the editor.
+        if !marks.firstMatch.waitForExistence(timeout: 2) { app.swipeDown() }
         XCTAssertTrue(marks.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(marks.count, 2)
         snap(app, "cloud-mark")
@@ -283,4 +284,10 @@ enum TestSwitch {
     static let plusSteps = "--plus-steps"
     /// NoWidgets makes the Home Screen count as having no widgets.
     static let noWidgets = "--no-widgets"
+    /// OpenPhoto opens a photo full screen as if tapped on a widget.
+    static let openPhoto = "--open-photo"
+    /// FailPhotos makes every full-size photo fail to load.
+    static let failPhotos = "--fail-photos"
+    /// SlowPhotos makes every full-size photo take 12 seconds longer.
+    static let slowPhotos = "--slow-photos"
 }

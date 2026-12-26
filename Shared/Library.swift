@@ -213,13 +213,15 @@ enum Library {
     }
 
     /// Request asks Photos for one image, and gives up at once when its task is canceled.
-    private static func request(_ asset: PHAsset, target: CGSize, options: PHImageRequestOptions) async -> PendingImage.Answer {
+    static func request(
+        _ asset: PHAsset, target: CGSize, mode: PHImageContentMode = .aspectFill, options: PHImageRequestOptions
+    ) async -> (image: UIImage?, cloud: Bool) {
         let pending = PendingImage()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard pending.start(continuation) else { return }
                 pending.requested(PHImageManager.default().requestImage(
-                    for: asset, targetSize: target, contentMode: .aspectFill, options: options
+                    for: asset, targetSize: target, contentMode: mode, options: options
                 ) { image, info in
                     pending.finish((image, image == nil && needsCloud(info)))
                 })
