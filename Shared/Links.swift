@@ -8,6 +8,11 @@ enum Links {
     /// Setup opens the app's main screen.
     static let setup = URL(string: "matboard://setup")!
 
+    /// Privacy is the privacy policy on the web.
+    static let privacy = URL(string: "https://github.com/dcadolph/matboard/blob/main/PRIVACY.md")!
+    /// Support is where to report a problem or ask a question.
+    static let support = URL(string: "https://github.com/dcadolph/matboard/issues")!
+
     /// Target is where a link points.
     enum Target: Equatable {
         /// Setup is the main screen.

@@ -193,6 +193,10 @@ final class FlowTests: UITestCase {
         snap(app, "5-widgets")
 
         app.buttons["Help"].tap()
+        for name in ["Privacy Policy", "Get Support"] {
+            XCTAssertTrue(app.buttons[name].waitForExistence(timeout: 3), "no \(name) in Help")
+        }
+        snap(app, "5b-help")
         app.buttons["Adding a widget"].tap()
         XCTAssertTrue(app.staticTexts["Add a widget."].waitForExistence(timeout: 3))
         app.buttons["Done"].tap()

@@ -101,6 +101,9 @@ struct WidgetsTab: View {
             Button("How Matboard works") { showCards(.all) }
             Button("Adding a widget") { showCards(.addWidgetOnly) }
             Button("Apple Watch and Lock Screen") { showingWatchNote = true }
+            Divider()
+            Link("Privacy Policy", destination: Links.privacy)
+            Link("Get Support", destination: Links.support)
         } label: {
             Label("Help", systemImage: "questionmark.circle")
         }
