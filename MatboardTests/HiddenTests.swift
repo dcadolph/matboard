@@ -19,6 +19,7 @@ final class HiddenTests: XCTestCase {
         addTeardownBlock {
             Library.alsoHidden = []
             PhotoAccess.alsoGone = []
+            PhotoAccess.testStatus = nil
         }
         Library.alsoHidden = [id]
         return id
@@ -215,6 +216,45 @@ final class HiddenTests: XCTestCase {
         XCTAssertEqual(try store.hidden(), ["a"])
         XCTAssertEqual(try store.sets(), [set])
         try store.showKept(["a"])
+        XCTAssertEqual(Set(try Library.copies(set, store: store).keys), [id, "a"])
+    }
+
+    /// TestDamagedListNoAccess checks that with a damaged list and photo access off every copy stays out,
+    /// prepared pictures included, and that each photo Photos returns once access is back shows by itself.
+    func testDamagedListNoAccess() async throws {
+        let id = try hidePhoto()
+        Library.alsoHidden = []
+        let (store, set, spec) = try await makeStore([id, "a"], keep: true)
+        try store.save("broken", "config/hidden.json")
+        PhotoAccess.testStatus = .denied
+        XCTAssertEqual(try Library.copies(set, store: store), [:])
+        XCTAssertEqual(Library.purgeGone(spec.key, store: store), 2)
+        XCTAssertEqual(try store.manifest(spec.key)?.items, [])
+
+        PhotoAccess.testStatus = nil
+        XCTAssertEqual(Set(try Library.copies(set, store: store).keys), [id])
+        XCTAssertEqual(try store.hidden(), ["a"])
+        XCTAssertEqual(try store.kept().count, 2, "a copy was deleted")
+    }
+
+    /// TestDamagedListLimited checks that with a damaged list and only some photos shared, the rest have a
+    /// square that can bring the copy back, which happens on Save.
+    @MainActor
+    func testDamagedListLimited() async throws {
+        let id = try hidePhoto()
+        Library.alsoHidden = []
+        let (store, set, _) = try await makeStore([id, "a"], keep: true)
+        try store.save("broken", "config/hidden.json")
+        PhotoAccess.testStatus = .limited
+        let model = AppModel(store: store)
+        model.load()
+        let photos = model.photos(set)
+        XCTAssertEqual(photos.wasHidden, ["a"])
+        XCTAssertEqual(photos.hidden, ["a"])
+        XCTAssertTrue(photos.copied.contains("a"), "there is no copy to show")
+        XCTAssertEqual(Set(try Library.copies(set, store: store).keys), [id])
+        XCTAssertEqual(model.photos(set, shown: ["a"]).onlyHere, ["a"])
+        try model.saveSet(set, shown: ["a"])
         XCTAssertEqual(Set(try Library.copies(set, store: store).keys), [id, "a"])
     }
 

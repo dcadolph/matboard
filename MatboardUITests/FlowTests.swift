@@ -99,22 +99,25 @@ final class FlowTests: UITestCase {
     }
 
     /// TestLargeKeepWords takes pictures of the text under the Keep switch and on the Storage page at the
-    /// largest text size, where both must scroll and not be cut.
+    /// largest text size, where both must scroll and not be cut. One photo is hidden, which adds a sentence.
     func testLargeKeepWords() {
         var app = open(TestSwitch.resetSets)
-        startSet(app, "Large") { Array($0.prefix(1)) }
+        startSet(app, "Large") { Array($0.prefix(2)) }
         app.buttons["Save"].tap()
-        XCTAssertTrue(app.buttons["Large, 1 photo"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Large, 2 photos"].waitForExistence(timeout: 5))
         app.terminate()
 
-        app = open("-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL")
+        app = open(
+            TestSwitch.hideOne, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"
+        )
         app.tabBars.buttons["Sets"].tap()
         app.staticTexts["Large"].tap()
         XCTAssertTrue(app.navigationBars["Large"].waitForExistence(timeout: 5))
         let keep = app.switches.firstMatch
         reach(app, keep)
+        XCTAssertTrue(keep.label.contains("The photo marked hidden above won't show"), keep.label)
         XCTAssertTrue(keep.label.hasSuffix("and deleting Matboard deletes them."), keep.label)
-        for part in 1...3 {
+        for part in 1...4 {
             snap(app, "large-keep-\(part)")
             app.swipeUp(velocity: .slow)
         }

@@ -5,7 +5,12 @@ import Photos
 /// Only AppModel.requestAccessNow asks for access.
 enum PhotoAccess {
     /// Status is the current access. Reading it never shows the prompt.
-    static var status: PHAuthorizationStatus { PHPhotoLibrary.authorizationStatus(for: .readWrite) }
+    static var status: PHAuthorizationStatus {
+        #if DEBUG
+        if let testStatus { return testStatus }
+        #endif
+        return PHPhotoLibrary.authorizationStatus(for: .readWrite)
+    }
 
     /// Readable reports whether Matboard may read any photos from the library.
     static var readable: Bool { allowsReading(status) }
@@ -24,6 +29,8 @@ enum PhotoAccess {
     }
 
     #if DEBUG
+    /// TestStatus stands in for the real access in tests.
+    nonisolated(unsafe) static var testStatus: PHAuthorizationStatus?
     /// AlsoGone holds photos that tests keep Photos from returning, as when the Hidden album is locked.
     nonisolated(unsafe) static var alsoGone: Set<String> = []
     #endif
