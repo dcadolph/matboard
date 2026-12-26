@@ -257,6 +257,9 @@ struct PoolItem: Codable, Hashable, Sendable {
     /// Shown is the pool's tick when the photo last came up, as far as was written down. It is nil for a
     /// photo that had not come up by then.
     var shown: Int? = nil
+    /// Fresh is true for a photo that was new when it joined a newest-first pool. It went in right after
+    /// the photo on screen, so it is out of date order.
+    var fresh: Bool? = nil
 }
 
 /// PoolManifest lists a pool's prepared photos.
@@ -288,11 +291,22 @@ struct WidgetState: Codable, Equatable, Sendable {
 struct History: Codable, Equatable, Sendable {
     /// Shown holds the photos used since the last full pass of the source.
     var shown: Set<String>
-    /// Cursor is the next position for newest-first and oldest-first order.
-    var cursor: Int
+    /// Newest is when the newest photo the pool ever had was taken. A photo taken later is new.
+    var newest: Date? = nil
+
+    /// Use marks a photo as used. When it begins a new pass, forget holds the photos to forget first. A
+    /// date still ahead of now is a wrong clock, and does not count as the newest.
+    mutating func use(_ photo: Chosen, forget: inout Set<String>, now: Date) {
+        if photo.again {
+            shown.subtract(forget)
+            forget = []
+        }
+        shown.insert(photo.photo.id)
+        if let date = photo.photo.date, date <= now { newest = max(newest ?? date, date) }
+    }
 
     /// Empty is the history of a pool never prepared.
-    static let empty = History(shown: [], cursor: 0)
+    static let empty = History(shown: [])
 }
 
 /// AccessState records photo access so the widget can explain itself without asking PhotoKit.

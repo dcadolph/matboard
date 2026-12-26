@@ -17,17 +17,17 @@ enum Library {
     /// Log records failures without photo contents.
     private static let log = Logger(subsystem: "com.dcadolph.matboard", category: "library")
 
-    /// Choose picks up to count new photos for a pool and updates its history. Day limits the
-    /// pick to one On This Day day. Exclude holds photos the pool already has.
+    /// Choose picks up to count photos for a pool, best first, and the used photos to forget if one that
+    /// was used before is taken. Day limits the pick to one On This Day day. Exclude holds photos the pool
+    /// already has.
     static func choose(
-        _ spec: PoolSpec, count: Int, day: Date?, history: inout History, exclude: Set<String>, store: Store,
-        calendar: Calendar
-    ) throws -> [SourcePhoto] {
-        guard count > 0 else { return [] }
+        _ spec: PoolSpec, count: Int, day: Date?, history: History, exclude: Set<String>, store: Store, calendar: Calendar
+    ) throws -> (photos: [Chosen], forget: Set<String>) {
+        guard count > 0 else { return ([], []) }
         let source: Candidates
         if let day {
             let intervals = OnThisDay.intervals(for: day, yearsBack: OnThisDay.yearsBack, calendar: calendar)
-            guard !intervals.isEmpty else { return [] }
+            guard !intervals.isEmpty else { return ([], []) }
             let options = fetchOptions(spec.filter)
             let range = NSCompoundPredicate(orPredicateWithSubpredicates: intervals.map {
                 NSPredicate(format: "creationDate >= %@ AND creationDate < %@", $0.start as NSDate, $0.end as NSDate)
@@ -45,7 +45,7 @@ enum Library {
             count: source.count,
             limit: count,
             order: spec.order,
-            history: history,
+            shown: history.shown,
             id: { source.photo($0).id },
             eligible: { position in
                 let photo = source.photo(position)
@@ -58,8 +58,15 @@ enum Library {
             },
             rng: &rng
         )
-        history = result.history
-        return result.positions.map(source.photo)
+        let photos = result.positions.enumerated().map { index, position in
+            let photo = source.photo(position)
+            var fresh = false
+            if spec.order == .newestFirst, day == nil, let date = photo.date, let newest = history.newest {
+                fresh = date > newest
+            }
+            return Chosen(photo: photo, again: index >= result.renewed, fresh: fresh)
+        }
+        return (photos, result.forget)
     }
 
     /// Fetch returns the source's photos, newest first.

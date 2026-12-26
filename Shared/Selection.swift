@@ -3,93 +3,46 @@ import Foundation
 /// Selection picks which photos go into a pool. Candidates are positions 0 through count-1 of
 /// a source sorted newest first, so the same code serves any PhotoKit fetch and the tests.
 enum Selection {
-    /// Pick returns up to limit positions in display order and the history to save.
-    ///
-    /// Shuffle takes photos not yet shown, in random order, and starts a new pass once every
-    /// eligible photo has been shown. Newest first and oldest first walk the source from the
-    /// saved cursor and wrap at the end.
+    /// Pick is what was picked and what a new pass costs.
+    struct Pick: Equatable {
+        /// Positions are the photos picked, in the order to take them.
+        var positions: [Int]
+        /// Renewed is where in Positions the photos of a new pass begin.
+        var renewed: Int
+        /// Forget holds the used photos to forget once a photo of the new pass is taken.
+        var forget: Set<String>
+    }
+
+    /// Pick returns up to limit eligible positions that are not in shown: in random order for shuffle,
+    /// and in date order otherwise. When too few are left a new pass starts, and the rest come from the
+    /// used photos in the same order.
     static func pick<R: RandomNumberGenerator>(
-        count: Int,
-        limit: Int,
-        order: PhotoOrder,
-        history: History,
-        id: (Int) -> String,
-        eligible: (Int) -> Bool,
+        count: Int, limit: Int, order: PhotoOrder, shown: Set<String>, id: (Int) -> String, eligible: (Int) -> Bool,
         rng: inout R
-    ) -> (positions: [Int], history: History) {
-        guard count > 0, limit > 0 else { return ([], history) }
-        switch order {
-        case .shuffle:
-            return shuffled(count: count, limit: limit, history: history, id: id, eligible: eligible, rng: &rng)
-        case .newestFirst:
-            return walked(count: count, limit: limit, history: history, map: { $0 }, id: id, eligible: eligible)
-        case .oldestFirst:
-            return walked(
-                count: count, limit: limit, history: history, map: { count - 1 - $0 }, id: id, eligible: eligible
-            )
-        }
-    }
-
-    /// Shuffled picks unseen eligible positions at random, starting a new pass when they run out.
-    private static func shuffled<R: RandomNumberGenerator>(
-        count: Int,
-        limit: Int,
-        history: History,
-        id: (Int) -> String,
-        eligible: (Int) -> Bool,
-        rng: inout R
-    ) -> (positions: [Int], history: History) {
-        let order = Array(0..<count).shuffled(using: &rng)
-        var shown = history.shown
-        var picked: [Int] = []
-        var taken = Set<Int>()
-        var checked: [Int: Bool] = [:]
-        func isEligible(_ position: Int) -> Bool {
-            if let known = checked[position] { return known }
-            let result = eligible(position)
-            checked[position] = result
-            return result
-        }
-        for position in order where picked.count < limit {
-            guard !shown.contains(id(position)), isEligible(position) else { continue }
-            picked.append(position)
-            taken.insert(position)
-        }
-        if picked.count < limit, !shown.isEmpty {
-            shown.removeAll()
-            for position in order where picked.count < limit {
-                guard !taken.contains(position), isEligible(position) else { continue }
-                picked.append(position)
-                taken.insert(position)
+    ) -> Pick {
+        var pick = Pick(positions: [], renewed: 0, forget: [])
+        guard count > 0, limit > 0 else { return pick }
+        let shuffled = order == .shuffle ? Array(0..<count).shuffled(using: &rng) : []
+        var used: [Int] = []
+        for step in 0..<count where pick.positions.count < limit {
+            let position: Int
+            switch order {
+            case .shuffle: position = shuffled[step]
+            case .newestFirst: position = step
+            case .oldestFirst: position = count - 1 - step
+            }
+            if shown.contains(id(position)) {
+                used.append(position)
+            } else if eligible(position) {
+                pick.positions.append(position)
             }
         }
-        for position in picked {
-            shown.insert(id(position))
+        pick.renewed = pick.positions.count
+        guard pick.positions.count < limit else { return pick }
+        for position in used where eligible(position) {
+            pick.forget.insert(id(position))
+            if pick.positions.count < limit { pick.positions.append(position) }
         }
-        return (picked, History(shown: shown, cursor: history.cursor))
-    }
-
-    /// Walked takes eligible positions in source order from the cursor, wrapping once.
-    private static func walked(
-        count: Int,
-        limit: Int,
-        history: History,
-        map: (Int) -> Int,
-        id: (Int) -> String,
-        eligible: (Int) -> Bool
-    ) -> (positions: [Int], history: History) {
-        let start = history.cursor >= 0 && history.cursor < count ? history.cursor : 0
-        var picked: [Int] = []
-        var step = 0
-        var cursor = start
-        while step < count, picked.count < limit {
-            let position = map(cursor)
-            if eligible(position) {
-                picked.append(position)
-            }
-            cursor = (cursor + 1) % count
-            step += 1
-        }
-        return (picked, History(shown: history.shown, cursor: cursor))
+        return pick
     }
 }

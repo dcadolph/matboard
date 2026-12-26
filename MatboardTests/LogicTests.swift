@@ -110,72 +110,64 @@ final class ScheduleTests: XCTestCase {
 }
 
 final class SelectionTests: XCTestCase {
-    /// TestShuffleSkipsShown checks shuffle never repeats shown photos while unseen ones remain.
-    func testShuffleSkipsShown() {
+    /// Pick picks from count photos named by position.
+    private func pick(
+        _ count: Int, _ limit: Int, _ order: PhotoOrder, used: Range<Int> = 0..<0,
+        eligible: (Int) -> Bool = { _ in true }
+    ) -> Selection.Pick {
         var rng = SplitMix64(state: 7)
-        let history = History(shown: Set((0..<5).map { "p\($0)" }), cursor: 0)
-        let result = Selection.pick(
-            count: 10, limit: 5, order: .shuffle, history: history, id: { "p\($0)" }, eligible: { _ in true },
-            rng: &rng
+        return Selection.pick(
+            count: count, limit: limit, order: order, shown: Set(used.map { "p\($0)" }), id: { "p\($0)" },
+            eligible: eligible, rng: &rng
         )
-        XCTAssertEqual(Set(result.positions), Set(5..<10))
-        XCTAssertEqual(result.history.shown.count, 10)
     }
 
-    /// TestShuffleStartsNewPass checks a used-up source starts over without duplicates in a pool.
-    func testShuffleStartsNewPass() {
-        var rng = SplitMix64(state: 11)
-        let history = History(shown: Set((0..<8).map { "p\($0)" }), cursor: 0)
-        let result = Selection.pick(
-            count: 10, limit: 6, order: .shuffle, history: history, id: { "p\($0)" }, eligible: { _ in true },
-            rng: &rng
-        )
-        XCTAssertEqual(result.positions.count, 6)
-        XCTAssertEqual(Set(result.positions).count, 6)
-        XCTAssertTrue(result.positions.contains(8))
-        XCTAssertTrue(result.positions.contains(9))
-        XCTAssertEqual(result.history.shown, Set(result.positions.map { "p\($0)" }))
+    /// TestSkipsUsed checks no order repeats used photos while unused ones remain.
+    func testSkipsUsed() {
+        for order in PhotoOrder.allCases {
+            let got = pick(10, 5, order, used: 0..<5)
+            XCTAssertEqual(Set(got.positions), Set(5..<10), "\(order)")
+            XCTAssertEqual(got.renewed, 5, "\(order)")
+            XCTAssertEqual(got.forget, [], "\(order)")
+        }
+    }
+
+    /// TestStartsNewPass checks a used-up source takes what is left, then starts over without duplicates,
+    /// and says which photos to forget.
+    func testStartsNewPass() {
+        for order in PhotoOrder.allCases {
+            let got = pick(10, 6, order, used: 0..<8, eligible: { $0 != 3 })
+            XCTAssertEqual(Set(got.positions).count, 6, "\(order)")
+            XCTAssertEqual(Set(got.positions.prefix(2)), [8, 9], "\(order)")
+            XCTAssertEqual(got.renewed, 2, "\(order)")
+            XCTAssertEqual(got.forget, Set((0..<8).filter { $0 != 3 }.map { "p\($0)" }), "\(order)")
+        }
     }
 
     /// TestEligibleFilter checks ineligible photos are never picked in any order.
     func testEligibleFilter() {
         for order in PhotoOrder.allCases {
-            var rng = SplitMix64(state: 3)
-            let result = Selection.pick(
-                count: 20, limit: 20, order: order, history: .empty, id: { "p\($0)" }, eligible: { $0 % 2 == 0 },
-                rng: &rng
-            )
-            XCTAssertEqual(Set(result.positions), Set(stride(from: 0, to: 20, by: 2)), "\(order)")
+            let got = pick(20, 20, order, eligible: { $0 % 2 == 0 })
+            XCTAssertEqual(Set(got.positions), Set(stride(from: 0, to: 20, by: 2)), "\(order)")
         }
     }
 
-    /// TestWalkOrders checks newest and oldest first walk from the cursor and wrap.
-    func testWalkOrders() {
-        var rng = SplitMix64(state: 1)
-        let tests: [(order: PhotoOrder, cursor: Int, want: [Int], wantCursor: Int)] = [
-            (.newestFirst, 0, [0, 1, 2], 3), // Test 0: Newest first from the start.
-            (.newestFirst, 4, [4, 0, 1], 2), // Test 1: Wraps past the oldest photo.
-            (.oldestFirst, 0, [4, 3, 2], 3), // Test 2: Oldest first walks backward.
-            (.oldestFirst, 9, [4, 3, 2], 3), // Test 3: A stale cursor restarts.
+    /// TestDateOrders checks newest and oldest first take photos in date order.
+    func testDateOrders() {
+        let tests: [(order: PhotoOrder, used: Range<Int>, want: [Int])] = [
+            (.newestFirst, 0..<0, [0, 1, 2]), // Test 0: Newest first from the start.
+            (.newestFirst, 1..<4, [0, 4, 1]), // Test 1: A new photo, the rest, then a new pass.
+            (.oldestFirst, 0..<0, [4, 3, 2]), // Test 2: Oldest first from the start.
+            (.oldestFirst, 2..<5, [1, 0, 4]), // Test 3: Goes on, then starts again.
         ]
         for (testNum, test) in tests.enumerated() {
-            let result = Selection.pick(
-                count: 5, limit: 3, order: test.order, history: History(shown: [], cursor: test.cursor),
-                id: { "p\($0)" }, eligible: { _ in true }, rng: &rng
-            )
-            XCTAssertEqual(result.positions, test.want, "test \(testNum)")
-            XCTAssertEqual(result.history.cursor, test.wantCursor, "test \(testNum)")
+            XCTAssertEqual(pick(5, 3, test.order, used: test.used).positions, test.want, "test \(testNum)")
         }
     }
 
     /// TestEmpty checks an empty source picks nothing.
     func testEmpty() {
-        var rng = SplitMix64(state: 1)
-        let result = Selection.pick(
-            count: 0, limit: 96, order: .shuffle, history: .empty, id: { "p\($0)" }, eligible: { _ in true },
-            rng: &rng
-        )
-        XCTAssertEqual(result.positions, [])
+        XCTAssertEqual(pick(0, 96, .shuffle).positions, [])
     }
 }
 

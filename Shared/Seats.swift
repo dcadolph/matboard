@@ -45,6 +45,42 @@ extension PoolManifest {
         seats = places
     }
 
+    /// Take puts a new photo into the pool, in place of the one at old when there is one. A shuffled pool
+    /// takes it there or at the end. Otherwise it goes in by date, except that a fresh photo goes right
+    /// after the photo on screen, behind any newer one still waiting there.
+    mutating func take(_ item: PoolItem, replacing old: Int?, shown: PoolPlan.Shown) {
+        guard spec.order != .shuffle else {
+            if let old { items[old] = item } else { items.append(item) }
+            return
+        }
+        let leader = leader(of: shown.current).map { items[$0].file }
+        let waiting = Set(items.indices.filter { items[$0].fresh == true && shown.last[$0] == nil }.map { items[$0].file })
+        if let old { items.remove(at: old) }
+        if item.fresh == true, let place = items.firstIndex(where: { $0.file == leader }) {
+            let next = items[(place + 1)...].firstIndex { !waiting.contains($0.file) || precedes(item, $0) }
+            items.insert(item, at: next ?? items.count)
+        } else {
+            let next = items.firstIndex { $0.fresh != true && precedes(item, $0) }
+            items.insert(item, at: next ?? items.count)
+        }
+    }
+
+    /// Leader returns the position furthest along among those on screen: the one with the longest way to
+    /// the next.
+    private func leader(of current: Set<Int>) -> Int? {
+        let sorted = current.sorted()
+        guard let first = sorted.first else { return nil }
+        let gaps = zip(sorted, sorted.dropFirst() + [first + items.count]).map { ($0, $1 - $0) }
+        return gaps.max { $0.1 < $1.1 }?.0
+    }
+
+    /// Precedes reports whether left comes before right by date. Undated photos count as the oldest.
+    private func precedes(_ left: PoolItem, _ right: PoolItem) -> Bool {
+        let (one, two) = (left.date ?? .distantPast, right.date ?? .distantPast)
+        let newer = one == two ? left.assetID < right.assetID : one > two
+        return spec.order == .oldestFirst ? !newer : newer
+    }
+
     /// Settle writes what old's widgets have shown so far into the photos still here.
     private mutating func settle(from old: PoolManifest, offset: Int, now: Date, calendar: Calendar) {
         let last = PoolPlan.lastShown(old, offset: offset, now: now, calendar: calendar).last

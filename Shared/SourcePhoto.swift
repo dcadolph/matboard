@@ -61,6 +61,16 @@ enum SourcePhoto {
     }
 }
 
+/// Chosen is a photo picked for a pool. It counts as used only once the pool has it.
+struct Chosen {
+    /// Photo is the photo picked.
+    var photo: SourcePhoto
+    /// Again is true when the photo was used before and begins a new pass.
+    var again: Bool
+    /// Fresh is true when a newest-first pool should show the photo next.
+    var fresh: Bool
+}
+
 /// Candidates are the photos of a source, newest first, read one at a time so a whole library is
 /// never loaded at once.
 struct Candidates {

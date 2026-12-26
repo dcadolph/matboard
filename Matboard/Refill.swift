@@ -120,15 +120,19 @@ final class Refill {
                 )
                 guard !tasks.isEmpty else { continue }
                 report(Report(key: key, done: 0, total: tasks.count, goal: goal))
+                var changed = false
                 do {
                     let done = try await preparer.work(job, tasks: tasks, now: now) { done, total in
                         Task { @MainActor in report(Report(key: key, done: done, total: total, goal: goal)) }
                     }
                     left -= done
                     finished += done
+                    changed = done > 0
                 } catch {
+                    changed = error as? PrepareError == .noPhotos
                     log.error("prepare failed: \(String(describing: error), privacy: .public)")
                 }
+                guard changed else { continue }
                 poolChanged(key)
                 WidgetCenter.shared.reloadTimelines(ofKind: WidgetKinds.photo)
             }

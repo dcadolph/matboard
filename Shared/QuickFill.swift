@@ -76,16 +76,14 @@ enum QuickFill {
             return .notReady
         }
         let day = spec.source.kind == .onThisDay ? now : nil
-        let picks: [SourcePhoto]
+        var picks: [Chosen] = []
+        var forget = Set<String>()
         do {
-            picks = try store.withLock(key) {
-                guard (try? store.manifest(key))?.items.isEmpty ?? true else { return [] }
-                var history = (try? store.history(key)) ?? .empty
-                let chosen = try Library.choose(
-                    spec, count: candidates, day: day, history: &history, exclude: [], store: store, calendar: calendar
+            if (try? store.manifest(key))?.items.isEmpty ?? true {
+                (picks, forget) = try Library.choose(
+                    spec, count: candidates, day: day, history: (try? store.history(key)) ?? .empty, exclude: [],
+                    store: store, calendar: calendar
                 )
-                try store.saveHistory(history, key)
-                return chosen
             }
         } catch {
             run.result = "choose failed: \(error)"
@@ -124,7 +122,7 @@ enum QuickFill {
             }
             return true
         }
-        for photo in picks where items.count < perCall {
+        for photo in picks.map(\.photo) where items.count < perCall {
             guard let loaded = await Library.loadLocal(photo, target: target, store: store) else { continue }
             let side = min(loaded.image.width, loaded.image.height)
             if !loaded.full, side < floor {
@@ -148,7 +146,12 @@ enum QuickFill {
             guard (try? store.manifest(key))?.items.isEmpty ?? true else { return false }
             let offset = (try? store.state(key))?.offset ?? 0
             let startSlot = Schedule.slot(at: now, rotation: spec.rotation, calendar: calendar) + offset
+            var history = (try? store.history(key)) ?? .empty
+            for pick in picks where items.contains(where: { $0.assetID == pick.photo.id }) {
+                history.use(pick, forget: &forget, now: now)
+            }
             try store.saveManifest(PoolManifest(key: key, spec: spec, createdAt: now, startSlot: startSlot, items: items))
+            try store.saveHistory(history, key)
             return true
         }) ?? false
         if !saved {
