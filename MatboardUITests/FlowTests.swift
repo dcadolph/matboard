@@ -75,7 +75,7 @@ final class FlowTests: UITestCase {
         flipKeep(app)
         app.buttons["Save"].tap()
         XCTAssertTrue(app.alerts["Remove 1 kept copy?"].waitForExistence(timeout: 5))
-        app.alerts.buttons["Remove"].tap()
+        app.alerts.buttons["Turn off"].tap()
         checkNotSaved(app, "set", editor: "Safe")
         app.navigationBars["Safe"].buttons["Cancel"].tap()
 

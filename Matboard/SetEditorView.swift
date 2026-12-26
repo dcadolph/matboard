@@ -187,8 +187,8 @@ extension SetEditorView {
         .alert(
             warning?.title ?? "", isPresented: Binding(get: { warning != nil }, set: { if !$0 { warning = nil } }),
             presenting: warning
-        ) { _ in
-            Button("Remove", role: .destructive, action: save)
+        ) { words in
+            Button(words.button, role: .destructive, action: save)
             Button("Cancel", role: .cancel) {}
         } message: { Text($0.message) }
         .alert(

@@ -10,6 +10,8 @@ struct KeepLoss: Equatable {
         var title: String
         /// Message says what is lost.
         var message: String
+        /// Button names what goes ahead.
+        var button: String
     }
 
     /// Copies are the kept copies that go.
@@ -55,7 +57,8 @@ struct KeepLoss: Equatable {
                 + " \(KeptWords.onlyCopy(count))"
         }
         return Words(
-            title: count == 1 ? "Remove 1 kept copy?" : "Remove \(count) kept copies?", message: message
+            title: count == 1 ? "Remove 1 kept copy?" : "Remove \(count) kept copies?", message: message,
+            button: turnedOff ? "Turn off" : "Remove"
         )
     }
 
@@ -64,7 +67,8 @@ struct KeepLoss: Equatable {
         guard !lost.isEmpty else { return nil }
         return Words(
             title: "Delete this set?",
-            message: "Matboard can't see \(lost.count) of its photos in Photos. \(KeptWords.onlyCopy(lost.count))"
+            message: "Matboard can't see \(lost.count) of its photos in Photos. \(KeptWords.onlyCopy(lost.count))",
+            button: "Delete set"
         )
     }
 }

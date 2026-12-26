@@ -393,7 +393,7 @@ struct SetsTab: View {
                 "Delete this set?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                 presenting: deleting
             ) { set in
-                Button("Delete", role: .destructive) { delete(set) }
+                Button("Delete set", role: .destructive) { delete(set) }
                 Button("Cancel", role: .cancel) {}
             } message: { set in
                 Text(model.deletingLoss(set).deleteWarning?.message ?? "")

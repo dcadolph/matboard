@@ -112,7 +112,8 @@ final class KeepSessionTests: XCTestCase {
                 .init(
                     title: "Remove 1 kept copy?",
                     message: "Photos still in your library stay in the set. Matboard can't see 1 of them in Photos. "
-                        + one
+                        + one,
+                    button: "Turn off"
                 ),
                 "Matboard can't see 1 of its photos in Photos. " + one
             ),
@@ -121,7 +122,8 @@ final class KeepSessionTests: XCTestCase {
                 .init(
                     title: "Remove 2 kept copies?",
                     message: "Photos still in your library stay in the set. Matboard can't see 2 of them in Photos. "
-                        + many
+                        + many,
+                    button: "Turn off"
                 ),
                 "Matboard can't see 2 of its photos in Photos. " + many
             ),
@@ -129,7 +131,8 @@ final class KeepSessionTests: XCTestCase {
                 ["a"], false,
                 .init(
                     title: "Remove 1 kept copy?",
-                    message: "Matboard can't see this photo in Photos. " + one
+                    message: "Matboard can't see this photo in Photos. " + one,
+                    button: "Remove"
                 ),
                 "Matboard can't see 1 of its photos in Photos. " + one
             ),
@@ -137,7 +140,8 @@ final class KeepSessionTests: XCTestCase {
                 ["a", "b"], false,
                 .init(
                     title: "Remove 2 kept copies?",
-                    message: "Matboard can't see these photos in Photos. " + many
+                    message: "Matboard can't see these photos in Photos. " + many,
+                    button: "Remove"
                 ),
                 "Matboard can't see 2 of its photos in Photos. " + many
             ),
@@ -146,6 +150,7 @@ final class KeepSessionTests: XCTestCase {
             let loss = KeepLoss(copies: test.lost, lost: test.lost, turnedOff: test.turnedOff)
             XCTAssertEqual(loss.saveWarning, test.wantSave, "test \(testNum)")
             XCTAssertEqual(loss.deleteWarning?.message, test.wantDelete, "test \(testNum)")
+            XCTAssertEqual(loss.deleteWarning?.button, "Delete set", "test \(testNum)")
         }
     }
 
