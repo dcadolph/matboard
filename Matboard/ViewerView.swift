@@ -61,6 +61,7 @@ struct ViewerView: View {
             .foregroundStyle(.white)
             .padding(.bottom, 24)
         }
+        .accessibilityAction(.escape) { dismiss() }
         .task {
             if !photo.open() { dismiss() }
         }
@@ -69,17 +70,18 @@ struct ViewerView: View {
     /// Backing is what lies behind the buttons and words, dark enough to read white over any photo.
     private static let backing = Color.black.opacity(0.6)
 
-    /// Buttons is the row at the bottom.
+    /// Buttons is the row at the bottom. Every button keeps its place and is dimmed when it can't be used, so a
+    /// fast tap never lands on another one.
     private var buttons: some View {
         HStack(spacing: 12) {
-            if photo.inLibrary {
-                Button {
-                    photo.toggleFavorite()
-                } label: {
-                    symbol(photo.favorite ? "heart.fill" : "heart", enabled: true)
-                }
-                .accessibilityLabel(photo.favorite ? "Remove from Favorites" : "Add to Favorites")
+            Button {
+                photo.toggleFavorite()
+            } label: {
+                symbol(photo.favorite ? "heart.fill" : "heart", enabled: photo.inLibrary)
             }
+            .accessibilityLabel(photo.favorite ? "Remove from Favorites" : "Add to Favorites")
+            .accessibilityHint(photo.inLibrary ? "" : "This photo isn't in Photos.")
+            .disabled(!photo.inLibrary)
             share
             Button {
                 photo.next()

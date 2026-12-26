@@ -29,7 +29,7 @@ final class ViewerFlowTests: UITestCase {
     }
 
     /// TestSlowPhoto checks Share waits in its place, dimmed, for a slow photo, that a line comes and goes, that
-    /// no button moves meanwhile, and that a tap and a swipe both go on to the next photo.
+    /// a tap and a swipe both go on to the next photo, and that no button moves, also for a photo not in Photos.
     func testSlowPhoto() {
         let app = openPhoto(TestSwitch.slowPhotos)
         let share = app.buttons["Share"], next = app.buttons["Next photo"]
@@ -51,8 +51,16 @@ final class ViewerFlowTests: UITestCase {
         next.tap()
         XCTAssertTrue(share.wait(for: \.isEnabled, toEqual: false, timeout: 3), "Next did not go on")
         XCTAssertTrue(share.wait(for: \.isEnabled, toEqual: true, timeout: 25))
+        // Only Matboard has the second photo, which is mostly white.
+        let heart = app.buttons["Add to Favorites"]
+        XCTAssertTrue(heart.exists, "the heart left its place")
+        XCTAssertFalse(heart.isEnabled, "a photo that is not in Photos can be a favorite")
+        XCTAssertEqual([share.frame, next.frame], places, "the photo only Matboard has moved the buttons")
+        snap(app, "viewer-light")
         swipe(app, -0.4, 0)
         XCTAssertTrue(share.wait(for: \.isEnabled, toEqual: false, timeout: 3), "a swipe left did not go on")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label ENDSWITH 'Favorites'")).firstMatch.isEnabled)
+        XCTAssertEqual([share.frame, next.frame], places, "the photo in Photos moved the buttons")
         swipe(app, 0, 0.4)
         XCTAssertTrue(app.navigationBars["Widgets"].waitForExistence(timeout: 5), "a swipe down did not close")
         XCTAssertTrue(next.waitForNonExistence(timeout: 5))
@@ -73,7 +81,7 @@ final class ViewerFlowTests: UITestCase {
         XCTAssertTrue(app.staticTexts[gone].waitForExistence(timeout: 10), "nothing says the photo is gone")
         XCTAssertFalse(app.activityIndicators.firstMatch.exists, "still loading")
         XCTAssertFalse(app.buttons["Next photo"].isEnabled)
-        XCTAssertFalse(app.buttons["Add to Favorites"].exists)
+        XCTAssertFalse(app.buttons["Add to Favorites"].isEnabled, "a photo that is gone can be a favorite")
         snap(app, "viewer-gone")
     }
 

@@ -97,17 +97,21 @@ enum TestSwitches {
         root: FileManager.default.temporaryDirectory.appendingPathComponent("open-photo", isDirectory: true)
     )
 
-    /// MakePool draws up to four photos of the library as a widget would, and returns the link that opens the
-    /// first one, or nil without the openPhoto switch or a library to draw from.
+    /// MakePool draws up to four photos of the library as a widget would, with a photo only Matboard has in
+    /// second place, and returns the link that opens the first one. It returns nil without the openPhoto
+    /// switch or a library to draw from.
     static func makePool() async -> URL? {
         guard on(openPhoto) else { return nil }
         let look = Look.standard, size = CGSize(width: 600, height: 600)
-        let spec = PoolSpec(
+        var spec = PoolSpec(
             source: Source(kind: .library, collectionID: ""),
             filter: SourceFilter(includeLivePhotos: true, skipScreenshots: false, orientation: .all),
             order: .newestFirst, rotation: .manual, look: look, shape: .square
         )
-        guard let photos = try? Library.fetch(spec, store: poolStore) else { return nil }
+        guard let photos = try? Library.fetch(spec, store: poolStore),
+              let id = UUID(uuidString: "00000000-0000-0000-0000-000000000001")
+        else { return nil }
+        spec.source = Source(kind: .handPicked, collectionID: id.uuidString)
         var items: [PoolItem] = []
         for photo in (0..<min(4, photos.count)).map(photos.photo) {
             guard let asset = Library.asset(photo.id),
@@ -119,12 +123,40 @@ enum TestSwitches {
                 assetID: photo.id, file: file, date: photo.date, place: nil, dayKey: nil, stamp: "", bytes: drawn.data.count
             ))
         }
-        guard let first = items.first else { return nil }
+        guard let first = items.first, let light = lightPhoto(spec, size: size) else { return nil }
+        items.insert(light, at: 1)
+        let members = items.map { SetItem(assetID: $0.assetID, focus: nil) }
+        try? poolStore.saveSets([PhotoSet(id: id, name: "Test", items: members, keep: true)])
         try? poolStore.saveManifest(
             PoolManifest(key: spec.key, spec: spec, createdAt: Date(), startSlot: 0, items: items)
         )
         try? FileManager.default.removeItem(at: poolStore.root.appendingPathComponent("state"))
         return Links.photo(poolKey: spec.key, assetID: first.assetID, start: 0)
+    }
+
+    /// LightPhoto keeps a mostly white picture that Photos does not have, and prepares it for a pool.
+    private static func lightPhoto(_ spec: PoolSpec, size: CGSize) -> PoolItem? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let whole = CGSize(width: 900, height: 1600)
+        let image = UIGraphicsImageRenderer(size: whole, format: format).image { context in
+            UIColor(white: 0.97, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: whole))
+            UIColor.systemOrange.setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 300, y: 650, width: 300, height: 300))
+        }
+        guard let data = image.pngData(), let pixels = image.cgImage,
+              let drawn = Library.draw(pixels, target: size, look: spec.look, focusPoint: nil),
+              let file = try? Library.write(drawn, key: spec.key, store: poolStore)
+        else { return nil }
+        let copy = KeptPhoto(
+            assetID: "light", file: "light.png", date: nil, latitude: nil, longitude: nil, place: nil,
+            width: Int(whole.width), height: Int(whole.height), provisional: false
+        )
+        guard (try? poolStore.addKept(copy, data: data)) != nil else { return nil }
+        return PoolItem(
+            assetID: copy.assetID, file: file, date: nil, place: nil, dayKey: nil, stamp: "", bytes: drawn.data.count
+        )
     }
 
     /// LosePhotos adds two photos that do not exist to every set, in place of all others or in front.
