@@ -189,7 +189,7 @@ extension SetEditorView {
             presenting: warning
         ) { _ in
             Button("Remove", role: .destructive, action: save)
-            Button("Cancel", role: .cancel) { copyIfKept() }
+            Button("Cancel", role: .cancel) {}
         } message: { Text($0.message) }
         .alert(
             "Kept photos use \(byteText(model.store.keptBytes())) on this iPhone.",
@@ -505,24 +505,21 @@ extension SetEditorView {
 
     /// AskThenSave saves at once, or asks first when that would delete kept copies.
     private func askThenSave() {
-        Task {
-            warning = model.savingLoss(set, made: await keeping.stop()).saveWarning
-            if warning == nil { save() }
-        }
+        warning = model.savingLoss(set, made: keeping.made).saveWarning
+        if warning == nil { save() }
     }
 
-    /// Save saves the set and closes the editor. The app makes any copies still missing. When the set
-    /// cannot be saved, the editor stays open as it was.
+    /// Save writes the set at once, whatever is being copied, and closes the editor. The app makes any
+    /// copies still missing. When the set cannot be saved, the editor stays open as it was.
     private func save() {
         var named = set
         if named.name.trimmingCharacters(in: .whitespaces).isEmpty {
             named.name = "My photos"
         }
         do {
-            try model.saveSet(named, made: keeping.made)
+            try keeping.save { try model.saveSet(named, made: $0) }
         } catch {
             failed = .notSaved(.set, error)
-            copyIfKept()
             return
         }
         model.store.dropDraft()

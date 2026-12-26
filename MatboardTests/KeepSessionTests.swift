@@ -174,6 +174,136 @@ final class KeepSessionTests: XCTestCase {
         XCTAssertNil(session.progress)
     }
 
+    /// Gate holds back one photo's load until it is opened, whatever happens to the task that waits.
+    private actor Gate {
+        /// Opened is true once the load may end.
+        private var opened = false
+        /// Waiting are the loads held back.
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        /// Pass returns once the gate is open.
+        func pass() async {
+            if opened { return }
+            await withCheckedContinuation { waiting.append($0) }
+        }
+
+        /// Open lets every load go on.
+        func open() {
+            opened = true
+            waiting.forEach { $0.resume() }
+            waiting = []
+        }
+    }
+
+    /// Relaunch opens the store as the next launch does, before any copying.
+    @MainActor
+    private func relaunch(_ store: Store) -> AppModel {
+        Keeper(store: store).cleanUp()
+        let model = AppModel(store: store)
+        model.load()
+        return model
+    }
+
+    /// TestSaveMidCopy checks that Save writes a new set, or changes to a saved one, without waiting
+    /// for the photo being copied, that only whole copies count, and that the next launch copies the
+    /// rest.
+    @MainActor
+    func testSaveMidCopy() async throws {
+        let original = try original()
+        for existing in [false, true] {
+            let store = makeStore()
+            var chosen = set(["a", "b", "c"], keep: true)
+            if existing {
+                var old = chosen
+                old.name = "Old"
+                old.items = [SetItem(assetID: "old", focus: nil)]
+                old.keep = false
+                try store.saveSets([old])
+                chosen.name = "New"
+            }
+            let gate = Gate()
+            let reached = expectation(description: "copying b, existing \(existing)")
+            let session = KeepSession(keeper: Keeper(store: store) { id in
+                if id == "b" {
+                    reached.fulfill()
+                    await gate.pass()
+                }
+                return original
+            })
+            let model = AppModel(store: store)
+            model.load()
+            session.start(["a", "b", "c"])
+            await fulfillment(of: [reached], timeout: 20)
+            try session.save { try model.saveSet(chosen, made: $0) }
+
+            // What is on disk now is all there is if the app ends here.
+            XCTAssertEqual(try store.sets(), [chosen], "existing \(existing)")
+            XCTAssertEqual(model.sets, [chosen], "existing \(existing)")
+            XCTAssertEqual(relaunch(store).sets, [chosen], "existing \(existing)")
+            XCTAssertEqual(try store.kept().mapValues(\.provisional), ["a": false], "existing \(existing)")
+
+            await Keeper(store: store) { _ in original }.keepMissing()
+            XCTAssertEqual(
+                try store.kept().mapValues(\.provisional), ["a": false, "b": false, "c": false], "existing \(existing)"
+            )
+            await gate.open()
+            await session.waitUntilDone()
+        }
+    }
+
+    /// TestSaveDropsUnused checks that a copy finished around Save goes again when the saved set does
+    /// not use it, and that no photo after it is copied.
+    @MainActor
+    func testSaveDropsUnused() async throws {
+        let store = makeStore()
+        try store.saveSets([])
+        let original = try original()
+        let gate = Gate()
+        let reached = expectation(description: "copying b")
+        let session = KeepSession(keeper: Keeper(store: store) { id in
+            if id == "b" {
+                reached.fulfill()
+                await gate.pass()
+            }
+            return original
+        })
+        session.start(["a", "b", "c"])
+        await fulfillment(of: [reached], timeout: 20)
+        let live = set(["a", "b", "c"], keep: false)
+        try session.save { _ in try store.saveSets([live]) }
+        XCTAssertEqual(try store.sets(), [live])
+        await gate.open()
+        await session.waitUntilDone()
+        XCTAssertEqual(try store.kept(), [:])
+        XCTAssertNil(session.progress)
+    }
+
+    /// TestFailedSaveKeepsCopying checks that a Save that cannot be written says so at once and leaves
+    /// the copying as it was, for the editor that stays open.
+    @MainActor
+    func testFailedSaveKeepsCopying() async throws {
+        let store = makeStore()
+        try store.saveSets([])
+        let original = try original()
+        let gate = Gate()
+        let reached = expectation(description: "copying b")
+        let session = KeepSession(keeper: Keeper(store: store) { id in
+            if id == "b" {
+                reached.fulfill()
+                await gate.pass()
+            }
+            return original
+        })
+        session.start(["a", "b", "c"])
+        await fulfillment(of: [reached], timeout: 20)
+        XCTAssertThrowsError(try session.save { _ in throw StoreError.full })
+        XCTAssertEqual(try store.sets(), [])
+        await gate.open()
+        await session.waitUntilDone()
+        XCTAssertEqual(session.made, ["a", "b", "c"])
+        XCTAssertEqual(try Set(store.kept().keys), ["a", "b", "c"])
+    }
+
     /// TestRestart checks adding photos during a run replaces it and remembers every copy made.
     @MainActor
     func testRestart() async throws {

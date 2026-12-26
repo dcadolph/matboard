@@ -98,6 +98,45 @@ final class FlowTests: UITestCase {
         checkNotSaved(app, "preset", editor: "New preset")
     }
 
+    /// TestSaveAndQuit checks that a set is there after Save and quitting at once while a photo is
+    /// being copied, both new and changed, and that the next launch makes the copies.
+    func testSaveAndQuit() {
+        var app = open(TestSwitch.resetSets, TestSwitch.slowCopies)
+        startSet(app, "Quick") { Array($0.prefix(2)) }
+        flipKeep(app)
+        XCTAssertTrue(keptLine(app, "Keeping").waitForExistence(timeout: 10), "nothing is being copied")
+        app.buttons["Save"].tap()
+        app.terminate()
+
+        app = open()
+        app.tabBars.buttons["Sets"].tap()
+        XCTAssertTrue(app.buttons["Quick, 2 photos"].waitForExistence(timeout: 5), "the new set is gone")
+        app.staticTexts["Quick"].tap()
+        XCTAssertTrue(app.navigationBars["Quick"].waitForExistence(timeout: 5))
+        reach(app, app.switches.firstMatch)
+        XCTAssertTrue(keptLine(app, "2 photos kept").waitForExistence(timeout: 30), "the copies were not made")
+        app.terminate()
+
+        app = open(TestSwitch.slowCopies)
+        app.tabBars.buttons["Sets"].tap()
+        app.staticTexts["Quick"].tap()
+        XCTAssertTrue(app.navigationBars["Quick"].waitForExistence(timeout: 5))
+        reach(app, app.buttons["Add photos"])
+        app.buttons["Add photos"].tap()
+        let cells = waitForPickerCells(app)
+        XCTAssertGreaterThan(cells.count, 2, "no third photo to add")
+        tapCenter(cells[2])
+        app.buttons["Done"].tap()
+        reach(app, app.switches.firstMatch)
+        XCTAssertTrue(keptLine(app, "Keeping").waitForExistence(timeout: 10), "nothing is being copied")
+        app.buttons["Save"].tap()
+        app.terminate()
+
+        app = open()
+        app.tabBars.buttons["Sets"].tap()
+        XCTAssertTrue(app.buttons["Quick, 3 photos"].waitForExistence(timeout: 5), "the change is gone")
+    }
+
     /// TestFirstRun walks the first-run cards, grants access, and looks at the tabs.
     func testFirstRun() {
         let app = XCUIApplication()

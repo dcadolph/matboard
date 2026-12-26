@@ -15,6 +15,8 @@ enum TestSwitches {
     static let failCopies = "--fail-copies"
     /// FailCloud makes every copy fail as when a photo in iCloud cannot be fetched.
     static let failCloud = "--fail-cloud"
+    /// SlowCopies makes every copy take a minute and ignore being canceled, as a slow download does.
+    static let slowCopies = "--slow-copies"
     /// AskEarly asks about space as soon as anything is kept, instead of past 1 GB.
     static let askEarly = "--ask-early"
 

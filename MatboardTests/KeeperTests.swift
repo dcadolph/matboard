@@ -98,7 +98,7 @@ final class KeeperTests: XCTestCase {
         let keeper = try makeKeeper(store, loads)
         _ = await keeper.keep(["a"])
         var seen: [[Int]] = []
-        let outcome = await keeper.keep(["a", "b", "c", "d", "b"]) { seen.append([$0, $1]) }
+        let outcome = await keeper.keep(["a", "b", "c", "d", "b"], progress: { seen.append([$0, $1]) })
         XCTAssertEqual(outcome, Keeper.Outcome(made: ["b", "d"], failed: ["c": .iCloud]))
         XCTAssertEqual(seen, [[1, 4], [2, 4], [3, 4]])
         let counts = await loads.counts
@@ -133,7 +133,7 @@ final class KeeperTests: XCTestCase {
         let keeper = Keeper(store: store, gone: { Set($0.filter { $0.hasPrefix("gone") }) }, load: read)
         _ = await (try makeKeeper(store, loads)).keep(["gone-kept"])
         var seen: [[Int]] = []
-        let outcome = await keeper.keep(["a", "gone-1", "gone-kept", "b"]) { seen.append([$0, $1]) }
+        let outcome = await keeper.keep(["a", "gone-1", "gone-kept", "b"], progress: { seen.append([$0, $1]) })
         XCTAssertEqual(outcome, Keeper.Outcome(made: ["a", "b"]))
         XCTAssertEqual(seen, [[1, 3], [2, 3], [3, 3]])
         try store.saveSets([set(["a", "gone-1", "gone-2"])])

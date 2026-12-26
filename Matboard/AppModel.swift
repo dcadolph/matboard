@@ -380,11 +380,14 @@ final class AppModel: ObservableObject {
     }
 
     /// KeepMissing copies the photos Kept sets still lack, beside the pass so a slow download never
-    /// holds up the widgets.
+    /// holds up the widgets. It asks iOS for time to go on after the owner leaves. Whatever is not
+    /// copied by then is picked up later.
     private func keepMissing() {
         guard keeping == nil else { return }
+        let time = BackgroundTime()
         keeping = Task {
             let outcome = await Keeper(store: store).keepMissing()
+            time.end()
             keeping = nil
             keepFailures = outcome.failed
             if !outcome.made.isEmpty { usedBytes = store.bytes() }
@@ -500,6 +503,7 @@ final class AppModel: ObservableObject {
         }
         pruneSetPools(set)
         dropCopies(before.subtracting(PhotoSet.keptIDs([set])))
+        if set.isKept, granted { keepMissing() }
         refresh()
     }
 
@@ -640,6 +644,28 @@ final class AppModel: ObservableObject {
         presets = changed
         settle(.preset)
         refresh()
+    }
+}
+
+/// BackgroundTime keeps the app running for a short while after the owner leaves it, until end is
+/// called or iOS takes the time back.
+@MainActor
+private final class BackgroundTime {
+    /// Task names the time iOS gave.
+    private var task = UIBackgroundTaskIdentifier.invalid
+
+    /// Init asks for the time.
+    init() {
+        task = UIApplication.shared.beginBackgroundTask { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    /// End gives the time back.
+    func end() {
+        guard task != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
     }
 }
 

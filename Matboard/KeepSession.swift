@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Photos
 
 /// KeepLoss is what saving or deleting a set would delete from Matboard's kept copies.
@@ -53,7 +54,9 @@ struct KeepLoss: Equatable {
             message = "Matboard can't see \(count == 1 ? "this photo" : "these photos") in Photos."
                 + " \(KeptWords.onlyCopy(count))"
         }
-        return Words(title: count == 1 ? "Remove 1 kept copy?" : "Remove \(count) kept copies?", message: message)
+        return Words(
+            title: count == 1 ? "Remove 1 kept copy?" : "Remove \(count) kept copies?", message: message
+        )
     }
 
     /// DeleteWarning is what to ask before deleting the set, or nil when no photo may be lost.
@@ -80,7 +83,9 @@ final class KeepSession: ObservableObject {
     @Published private(set) var failures: [String: KeepFailure] = [:]
 
     /// Made holds the photos copied since the editor opened.
-    private(set) var made: Set<String> = []
+    var made: Set<String> { copied.withLock { $0 } }
+    /// Copied backs made. Each copy is added as soon as it is on disk, even while others still run.
+    private let copied = OSAllocatedUnfairLock(initialState: Set<String>())
     /// Keeper makes the copies.
     private let keeper: Keeper
     /// Running is the copying in progress.
@@ -104,13 +109,14 @@ final class KeepSession: ObservableObject {
         running = Task {
             await previous?.value
             guard !Task.isCancelled else { return }
-            let outcome = await keeper.keep(ids) { done, total in
+            let outcome = await keeper.keep(ids, copied: { [copied] id in
+                copied.withLock { _ = $0.insert(id) }
+            }) { done, total in
                 Task { @MainActor in
                     guard self.round == mine, self.running != nil else { return }
                     self.progress = (done, total)
                 }
             }
-            made.formUnion(outcome.made)
             guard round == mine else { return }
             running = nil
             progress = nil
@@ -122,11 +128,29 @@ final class KeepSession: ObservableObject {
     @discardableResult
     func stop() async -> Set<String> {
         round += 1
+        let mine = round
         progress = nil
         running?.cancel()
         await running?.value
-        running = nil
+        // A run started meanwhile is not this one's to forget.
+        if round == mine { running = nil }
         return made
+    }
+
+    /// Save calls write at once with the photos copied so far, and only then ends the copying, so a
+    /// saved set never waits for a photo. When write throws, the copying goes on as it was.
+    func save(_ write: (Set<String>) throws -> Void) rethrows {
+        try write(made)
+        round += 1
+        progress = nil
+        let last = running
+        last?.cancel()
+        running = Task { [keeper, copied] in
+            await last?.value
+            // The last copy may have landed after write, so look at the saved sets again.
+            try? keeper.store.confirmKept()
+            _ = try? keeper.store.dropProvisional(copied.withLock { $0 })
+        }
     }
 
     /// Cancel ends any copying and deletes only the copies this session made.
@@ -134,7 +158,7 @@ final class KeepSession: ObservableObject {
         await stop()
         guard !made.isEmpty else { return }
         _ = try? keeper.store.dropProvisional(made)
-        made = []
+        copied.withLock { $0 = [] }
     }
 
     /// WaitUntilDone returns once the current run has ended.

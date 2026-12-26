@@ -263,6 +263,8 @@ enum TestSwitch {
     static let failCloud = "--fail-cloud"
     /// AskEarly asks about space as soon as anything is kept.
     static let askEarly = "--ask-early"
+    /// SlowCopies makes every copy take a minute and ignore being canceled.
+    static let slowCopies = "--slow-copies"
     /// FailSaves makes every save of a set or preset fail as on a full disk.
     static let failSaves = "--fail-saves"
     /// MissSome adds two photos that do not exist to every set.

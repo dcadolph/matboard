@@ -101,10 +101,12 @@ struct Keeper {
         PhotoAccess.whole ? Set(ids).subtracting(Library.present(ids, keepHidden: true)) : []
     }
 
-    /// Keep copies each photo in ids that has no copy yet. Progress gets how many of ids are kept
-    /// and how many there are. It stops early when its task is canceled, and the outcome still
-    /// lists what was made.
-    func keep(_ ids: [String], progress: (Int, Int) -> Void = { _, _ in }) async -> Outcome {
+    /// Keep copies each photo in ids that has no copy yet. Copied gets each photo once its copy is
+    /// listed. Progress gets how many of ids are kept and how many there are. It stops early when its
+    /// task is canceled, and the outcome still lists what was made.
+    func keep(
+        _ ids: [String], copied: (String) -> Void = { _ in }, progress: (Int, Int) -> Void = { _, _ in }
+    ) async -> Outcome {
         var outcome = Outcome()
         do {
             let have = try store.kept()
@@ -128,7 +130,10 @@ struct Keeper {
                     continue
                 }
                 do {
-                    if try store.addKept(copy.photo, data: copy.data) { outcome.made.insert(id) }
+                    if try store.addKept(copy.photo, data: copy.data) {
+                        outcome.made.insert(id)
+                        copied(id)
+                    }
                 } catch {
                     for id in wanted where have[id] == nil && !outcome.made.contains(id) && outcome.failed[id] == nil {
                         outcome.failed[id] = KeepFailure(error)
@@ -191,6 +196,9 @@ struct Keeper {
     static func original(_ id: String) async throws -> Original {
         if TestSwitches.on(TestSwitches.failCopies) { throw KeepFailure.other }
         if TestSwitches.on(TestSwitches.failCloud) { throw KeepFailure.iCloud }
+        if TestSwitches.on(TestSwitches.slowCopies) {
+            await Task.detached { try? await Task.sleep(for: .seconds(60)) }.value
+        }
         guard let asset = Library.asset(id) else {
             // With limited access a photo that is not shared looks the same as a deleted one.
             throw PhotoAccess.whole ? KeepFailure.other : .noAccess
